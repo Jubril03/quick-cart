@@ -40,23 +40,23 @@ export const STATUS_PILL_CONFIG: Record<
 > = {
   Received: {
     label: 'Received',
-    pillClass: 'bg-blue-100 text-blue-800 border-blue-200',
-    dotClass: 'bg-blue-500',
+    pillClass: 'bg-zinc-100 text-zinc-900 border-zinc-300',
+    dotClass: 'bg-zinc-500',
   },
   Packing: {
     label: 'Packing',
-    pillClass: 'bg-amber-100 text-amber-800 border-amber-200',
-    dotClass: 'bg-amber-500 animate-pulse',
+    pillClass: 'bg-zinc-200 text-zinc-900 border-zinc-400',
+    dotClass: 'bg-zinc-800 animate-pulse',
   },
   'Ready for Pickup': {
     label: 'Ready',
-    pillClass: 'bg-purple-100 text-purple-800 border-purple-200',
-    dotClass: 'bg-purple-500',
+    pillClass: 'bg-zinc-800 text-white border-zinc-900',
+    dotClass: 'bg-zinc-300',
   },
   Delivered: {
     label: 'Delivered',
-    pillClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-    dotClass: 'bg-emerald-500',
+    pillClass: 'bg-black text-white border-black',
+    dotClass: 'bg-white',
   },
 };
 
@@ -77,7 +77,7 @@ export const OrderStatusPill: React.FC<{
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full font-bold border shadow-2xs transition ${config.pillClass} ${sizeClasses}`}
+      className={`inline-flex items-center gap-1.5 rounded-full font-bold border transition ${config.pillClass} ${sizeClasses}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${config.dotClass}`} />
       <span>{displayLabel}</span>
@@ -97,11 +97,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
       label: 'Order Received',
       shortLabel: 'Received',
       description: 'Logged into store system',
-      activePillClass: 'bg-blue-600 text-white shadow-blue-500/30',
-      badgeBg: 'bg-blue-50 text-blue-700 border-blue-200',
-      badgeText: 'text-blue-700',
-      activeRing: 'ring-blue-400',
-      nodeBg: 'bg-blue-600',
+      activePillClass: 'bg-black text-white',
+      badgeBg: 'bg-zinc-100 text-zinc-900 border-zinc-300',
+      badgeText: 'text-zinc-900',
+      activeRing: 'ring-zinc-400',
+      nodeBg: 'bg-black',
       icon: Inbox,
     },
     {
@@ -109,11 +109,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
       label: 'Packing Items',
       shortLabel: 'Packing',
       description: 'Bagging from shelves',
-      activePillClass: 'bg-amber-600 text-white shadow-amber-500/30',
-      badgeBg: 'bg-amber-50 text-amber-700 border-amber-200',
-      badgeText: 'text-amber-700',
-      activeRing: 'ring-amber-400',
-      nodeBg: 'bg-amber-600',
+      activePillClass: 'bg-black text-white',
+      badgeBg: 'bg-zinc-100 text-zinc-900 border-zinc-300',
+      badgeText: 'text-zinc-900',
+      activeRing: 'ring-zinc-400',
+      nodeBg: 'bg-black',
       icon: Package,
     },
     {
@@ -121,11 +121,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
       label: orderType === 'delivery' ? 'Ready for Dispatch' : 'Ready for Pickup',
       shortLabel: 'Ready',
       description: orderType === 'delivery' ? 'Rider picking up' : 'Awaiting customer pickup',
-      activePillClass: 'bg-purple-600 text-white shadow-purple-500/30',
-      badgeBg: 'bg-purple-50 text-purple-700 border-purple-200',
-      badgeText: 'text-purple-700',
-      activeRing: 'ring-purple-400',
-      nodeBg: 'bg-purple-600',
+      activePillClass: 'bg-black text-white',
+      badgeBg: 'bg-zinc-100 text-zinc-900 border-zinc-300',
+      badgeText: 'text-zinc-900',
+      activeRing: 'ring-zinc-400',
+      nodeBg: 'bg-black',
       icon: orderType === 'delivery' ? Truck : Store,
     },
     {
@@ -133,11 +133,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
       label: orderType === 'delivery' ? 'Delivered' : 'Collected',
       shortLabel: 'Delivered',
       description: 'Order fulfilled successfully',
-      activePillClass: 'bg-emerald-600 text-white shadow-emerald-500/30',
-      badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      badgeText: 'text-emerald-700',
-      activeRing: 'ring-emerald-400',
-      nodeBg: 'bg-emerald-600',
+      activePillClass: 'bg-black text-white',
+      badgeBg: 'bg-zinc-100 text-zinc-900 border-zinc-300',
+      badgeText: 'text-zinc-900',
+      activeRing: 'ring-zinc-400',
+      nodeBg: 'bg-black',
       icon: CheckCircle2,
     },
   ];
@@ -148,11 +148,11 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
   const nextStep = steps[activeStepIdx + 1];
 
   return (
-    <div className="bg-slate-50/90 rounded-2xl p-4 border border-slate-200/90 space-y-3.5">
+    <div className="bg-zinc-50 rounded-2xl p-4 border border-zinc-200 space-y-3.5">
       {/* Header with active pill & quick action button */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+          <span className="text-xs font-bold text-zinc-700 uppercase tracking-wider">
             Order Progress:
           </span>
           <OrderStatusPill status={status} orderType={orderType} size="md" />
@@ -163,7 +163,7 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
           <button
             type="button"
             onClick={() => onStatusChange(nextStep.key)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-blue-600 active:scale-95 text-white text-xs font-bold shadow-xs transition"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black hover:bg-zinc-800 active:scale-95 text-white text-xs font-bold transition"
           >
             <span>Advance to &ldquo;{nextStep.shortLabel}&rdquo;</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -174,9 +174,9 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
       {/* Visual Stepper Bar */}
       <div className="relative pt-2 pb-1">
         {/* Connecting Progress Bar */}
-        <div className="absolute top-6 left-6 right-6 h-1 bg-slate-200 -translate-y-1/2 z-0 rounded-full" />
+        <div className="absolute top-6 left-6 right-6 h-1 bg-zinc-200 -translate-y-1/2 z-0 rounded-full" />
         <div
-          className="absolute top-6 left-6 h-1 bg-emerald-500 -translate-y-1/2 z-0 rounded-full transition-all duration-500 ease-out"
+          className="absolute top-6 left-6 h-1 bg-black -translate-y-1/2 z-0 rounded-full transition-all duration-500 ease-out"
           style={{
             width: `calc(${activeStepIdx / (steps.length - 1)} * (100% - 3rem))`,
           }}
@@ -187,7 +187,6 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
           {steps.map((step, idx) => {
             const isCompleted = idx < activeStepIdx;
             const isCurrent = idx === activeStepIdx;
-            const isPending = idx > activeStepIdx;
 
             const StepIcon = step.icon;
 
@@ -204,10 +203,10 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
                 <div
                   className={`w-9 h-9 rounded-full flex items-center justify-center transition-all duration-300 ${
                     isCompleted
-                      ? 'bg-emerald-600 text-white shadow-xs'
+                      ? 'bg-black text-white shadow-xs'
                       : isCurrent
-                      ? `${step.nodeBg} text-white shadow-md ring-4 ${step.activeRing} ring-offset-2 ring-offset-slate-50 scale-105`
-                      : 'bg-white border-2 border-slate-300 text-slate-400 group-hover:border-slate-400 group-hover:text-slate-600'
+                      ? 'bg-black text-white shadow-md ring-4 ring-zinc-300 ring-offset-2 ring-offset-zinc-50 scale-105'
+                      : 'bg-white border-2 border-zinc-300 text-zinc-400 group-hover:border-zinc-500 group-hover:text-zinc-700'
                   }`}
                 >
                   {isCompleted ? (
@@ -222,16 +221,16 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
                   <div
                     className={`text-xs font-bold tracking-tight transition ${
                       isCurrent
-                        ? 'text-slate-900'
+                        ? 'text-black'
                         : isCompleted
-                        ? 'text-emerald-700'
-                        : 'text-slate-400'
+                        ? 'text-zinc-900'
+                        : 'text-zinc-400'
                     }`}
                   >
                     {step.shortLabel}
                   </div>
                   {!compact && (
-                    <p className="text-[10px] text-slate-500 hidden sm:block max-w-[90px] leading-tight mx-auto">
+                    <p className="text-[10px] text-zinc-500 hidden sm:block max-w-[90px] leading-tight mx-auto">
                       {step.description}
                     </p>
                   )}
@@ -239,7 +238,7 @@ export const OrderTimeline: React.FC<OrderTimelineProps> = ({
 
                 {/* Active Indicator Pin */}
                 {isCurrent && (
-                  <span className="mt-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-slate-900 text-white uppercase tracking-wider">
+                  <span className="mt-1 px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-black text-white uppercase tracking-wider">
                     Current
                   </span>
                 )}

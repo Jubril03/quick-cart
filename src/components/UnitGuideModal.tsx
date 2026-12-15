@@ -63,34 +63,34 @@ export const UnitGuideModal: React.FC<UnitGuideModalProps> = ({ isOpen, onClose 
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-6 animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+      <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-zinc-200 max-h-[90vh] overflow-y-auto space-y-6 animate-in fade-in zoom-in-95 duration-150">
+        <div className="flex items-start justify-between border-b border-zinc-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-zinc-100 text-black flex items-center justify-center shrink-0">
               <Scale className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-extrabold text-lg text-slate-900">
+              <h3 className="font-extrabold text-lg text-zinc-900">
                 Nigerian Market Unit Guide
               </h3>
-              <p className="text-xs text-slate-500">
-                How QuickCart AI understands Congo, Derica, Paint Rubber, Crates & Cartons
+              <p className="text-xs text-zinc-500">
+                How QuickCart converts Congo, Derica, Paint Rubber, Crates & Cartons
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-black hover:bg-zinc-100 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tip Box */}
-        <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900 flex items-start gap-2.5">
-          <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+        <div className="p-3.5 rounded-xl bg-zinc-50 border border-zinc-200 text-xs text-zinc-800 flex items-start gap-2.5">
+          <Info className="w-4 h-4 text-black shrink-0 mt-0.5" />
           <div className="leading-relaxed">
-            <strong>Pidgin & Local Slang Friendly:</strong> You don’t need metric kilograms! You can snap your paper list with &ldquo;2 congo of beans and 1 carton indomie&rdquo; or type it directly. QuickCart will automatically calculate the precise supermarket quantity and price.
+            <strong>Pidgin & Local Slang Friendly:</strong> You don’t need metric kilograms! You can snap your paper list with &ldquo;2 congo of beans and 1 carton indomie&rdquo; or type it directly. QuickCart maps it to verified open-market stall quantities and rates.
           </div>
         </div>
 
@@ -99,32 +99,32 @@ export const UnitGuideModal: React.FC<UnitGuideModalProps> = ({ isOpen, onClose 
           {unitGuides.map((item, idx) => (
             <div
               key={idx}
-              className="p-3.5 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition space-y-1.5"
+              className="p-3.5 rounded-xl border border-zinc-200 bg-white hover:border-black transition space-y-1.5"
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                <span className="font-bold text-xs text-slate-900">{item.unit}</span>
-                <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-amber-100/70 text-amber-900 border border-amber-200 self-start sm:self-auto">
+                <span className="font-bold text-xs text-zinc-900">{item.unit}</span>
+                <span className="font-mono text-xs font-semibold px-2 py-0.5 rounded-md bg-zinc-100 text-black border border-zinc-300 self-start sm:self-auto">
                   {item.equivalent}
                 </span>
               </div>
-              <div className="text-[11px] text-emerald-800 font-medium">
+              <div className="text-[11px] text-zinc-600 font-medium">
                 Common for: {item.appliesTo}
               </div>
-              <p className="text-xs text-slate-500 leading-relaxed">{item.description}</p>
+              <p className="text-xs text-zinc-500 leading-relaxed">{item.description}</p>
             </div>
           ))}
         </div>
 
         {/* Footer */}
-        <div className="pt-2 border-t border-slate-100 flex justify-between items-center text-xs text-slate-500">
-          <span className="flex items-center gap-1 text-emerald-700 font-medium">
-            <CheckCircle2 className="w-3.5 h-3.5" />
+        <div className="pt-2 border-t border-zinc-100 flex justify-between items-center text-xs text-zinc-500">
+          <span className="flex items-center gap-1 text-black font-medium">
+            <CheckCircle2 className="w-3.5 h-3.5 text-black" />
             Clean & stone-free guarantee
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition"
+            className="px-4 py-2 rounded-xl bg-black hover:bg-zinc-800 text-white text-xs font-semibold transition"
           >
             Got it, thanks!
           </button>

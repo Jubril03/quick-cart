@@ -22,7 +22,7 @@ const RAW_CATALOG: CatalogItem[] = [
     unit: 'bag (50kg)',
     aliases: ['50kg rice', 'full bag rice', 'big rice bag', 'big bag of rice'],
     popular: false,
-    stockCount: 15,
+    stockCount: 2,
     marketEquivalents: 'Full 50kg bag (wholesale sealed)',
     tag: 'Bulk Saver',
   },
@@ -70,7 +70,7 @@ const RAW_CATALOG: CatalogItem[] = [
     unit: 'tuber',
     aliases: ['yam', 'tuber of yam', 'yams', 'white yam'],
     popular: true,
-    stockCount: 20,
+    stockCount: 4,
     marketEquivalents: 'Direct from Oyo farm market',
     tag: 'Fresh Farm Produce',
   },
@@ -392,11 +392,171 @@ const RAW_CATALOG: CatalogItem[] = [
     unit: '250ml bottle',
     aliases: ['dettol', 'antiseptic', 'disinfectant'],
     popular: false,
-    stockCount: 30,
-    marketEquivalents: 'Original brown antiseptic disinfectant',
-    tag: 'Family Health',
+    stockCount: 0,
+    marketEquivalents: 'Original brown antiseptic disinfectant (Restocking tomorrow from Bodija depot)',
+    tag: 'Sold Out',
   },
 ];
+
+const HISTORICAL_PRICE_MAP: Record<string, { previousPrice: number; marketNote: string }> = {
+  // Grains & Staples
+  rice_5kg: {
+    previousPrice: 9200,
+    marketNote: 'New grain harvest arrivals at Moniya and Bodija wholesale stalls have increased supply, bringing open-market retail prices down by ₦700.',
+  },
+  rice_50kg: {
+    previousPrice: 74000,
+    marketNote: 'Interstate haulage and diesel transportation adjustments from northern grain depots led to a ₦4,000 increase on full bags.',
+  },
+  beans_1kg: {
+    previousPrice: 2500,
+    marketNote: 'Fresh oloyin brown beans harvest arriving from Saki and rural Oyo farms has reduced market scarcity, dropping prices by ₦300.',
+  },
+  garri_1kg: {
+    previousPrice: 1200,
+    marketNote: 'Steady cassava processing volumes across Oyo town and Iseyin processing hubs kept Ijebu garri prices completely stable.',
+  },
+  semovita_2kg: {
+    previousPrice: 3800,
+    marketNote: 'Manufacturer factory milling wholesale price held firm across southwest distributors.',
+  },
+  yam_tuber: {
+    previousPrice: 3200,
+    marketNote: 'High transport charges from Oyo agrarian belts pushed tuber prices up slightly by ₦300.',
+  },
+
+  // Noodles & Pasta
+  indomie_pack: {
+    previousPrice: 250,
+    marketNote: 'Standard retail sachet pricing maintained uniformly by neighbourhood provision vendors.',
+  },
+  indomie_carton: {
+    previousPrice: 8800,
+    marketNote: 'Recent factory wholesale price review by the manufacturer pushed full carton prices up by ₦700.',
+  },
+  spaghetti_500g: {
+    previousPrice: 1100,
+    marketNote: 'Stable pasta distribution rates across Ibadan major market hubs.',
+  },
+  macaroni_500g: {
+    previousPrice: 1150,
+    marketNote: 'Steady flour packaging wholesale pricing with zero changes this month.',
+  },
+
+  // Cooking & Spices
+  tomato_tin: {
+    previousPrice: 400,
+    marketNote: 'Standard tin tomato paste price remains unchanged across retail stalls.',
+  },
+  tomato_sachet_roll: {
+    previousPrice: 1350,
+    marketNote: 'Distributor promotion and merchant volume rebates in Ojoo Market decreased roll price by ₦150.',
+  },
+  veg_oil_1l: {
+    previousPrice: 2600,
+    marketNote: 'Global vegetable seed oil commodity price index adjustment led to a ₦200 increase per litre.',
+  },
+  palm_oil_1l: {
+    previousPrice: 2500,
+    marketNote: 'Traditional palm oil extraction supplies from Osun and Ondo mills remain consistent and stable.',
+  },
+  maggi_cubes: {
+    previousPrice: 1800,
+    marketNote: 'Stable 100-cube pack wholesale price across Moniya central merchants.',
+  },
+  knorr_chicken: {
+    previousPrice: 2100,
+    marketNote: 'Unchanged retail price from manufacturer distribution network.',
+  },
+  curry_thyme_set: {
+    previousPrice: 600,
+    marketNote: 'Standard aromatic spices pack held at baseline price.',
+  },
+  table_salt: {
+    previousPrice: 450,
+    marketNote: 'Regulated consumer retail price unchanged across Nigerian markets.',
+  },
+  fresh_onions: {
+    previousPrice: 2700,
+    marketNote: 'Major dry onion supply trucks arriving at Ojoo Interchange and Bodija dropped prices significantly by ₦700 (-25.9%).',
+  },
+
+  // Breakfast & Dairy
+  peak_milk_tin: {
+    previousPrice: 1500,
+    marketNote: 'Direct dairy distribution price held constant across all partner vendors.',
+  },
+  peak_milk_powder: {
+    previousPrice: 3400,
+    marketNote: 'Full cream milk powder pouch rate remains unchanged compared to last month.',
+  },
+  milo_500g: {
+    previousPrice: 3300,
+    marketNote: 'Raw cocoa bean global commodity costs impacted beverage powder manufacturer prices (+₦300).',
+  },
+  sugar_500g: {
+    previousPrice: 900,
+    marketNote: 'Refined sugar price held completely steady across Moniya commodity distributors.',
+  },
+  sliced_bread: {
+    previousPrice: 1800,
+    marketNote: 'Association of Master Bakers Ibadan chapter standard uniform pricing unchanged.',
+  },
+  eggs_crate: {
+    previousPrice: 4100,
+    marketNote: 'Poultry layer feed and maize price increases in Akinyele poultry farms pushed egg crate prices up by ₦400.',
+  },
+  golden_morn_500g: {
+    previousPrice: 2700,
+    marketNote: 'Whole grain breakfast cereal rate stable across all Ibadan distributors.',
+  },
+
+  // Drinks & Water
+  water_single: {
+    previousPrice: 300,
+    marketNote: 'Standard chilled 75cl pure water bottle retail rate unchanged.',
+  },
+  water_pack_12: {
+    previousPrice: 2600,
+    marketNote: 'Direct bottling plant promotional supply in Ibadan reduced shrink-pack price by ₦200.',
+  },
+  maltina_can: {
+    previousPrice: 500,
+    marketNote: 'Standard single beverage can retail price unchanged.',
+  },
+
+  // Household
+  detergent_1kg: {
+    previousPrice: 2400,
+    marketNote: 'Wholesale merchant competitive discount in Moniya Commercial Hub dropped 1kg laundry packs by ₦200.',
+  },
+  dishwash_liquid: {
+    previousPrice: 1300,
+    marketNote: 'Antibacterial dishwashing liquid supply and distributor pricing held stable.',
+  },
+  dettol_250ml: {
+    previousPrice: 2100,
+    marketNote: 'Antiseptic disinfectant liquid price completely steady across retail stockists.',
+  },
+};
+
+export function calculatePriceTrend(currentPrice: number, previousPrice: number, marketNote?: string) {
+  const diff = currentPrice - previousPrice;
+  const percentageChange = previousPrice > 0 ? (diff / previousPrice) * 100 : 0;
+  let direction: 'up' | 'down' | 'stable' = 'stable';
+  if (diff > 0) direction = 'up';
+  else if (diff < 0) direction = 'down';
+
+  return {
+    direction,
+    previousPrice,
+    currentPrice,
+    difference: diff,
+    percentageChange: Math.round(percentageChange * 10) / 10,
+    timeframe: 'vs. last month',
+    marketNote,
+  };
+}
 
 const SELLER_DIRECT_MAP: Record<string, { sellerName: string; sellerLocation: string }> = {
   'Grains & Staples': { sellerName: 'Alhaja Kudirat Grain Merchants', sellerLocation: 'Moniya Central Market' },
@@ -412,10 +572,20 @@ export const CATALOG: CatalogItem[] = RAW_CATALOG.map((item) => {
     sellerName: 'Verified Ibadan Market Vendor',
     sellerLocation: 'Moniya Central Hub',
   };
+
+  const history = HISTORICAL_PRICE_MAP[item.id] || {
+    previousPrice: item.price,
+    marketNote: 'Price remains consistent with last month across local market stalls.',
+  };
+
+  const trend = calculatePriceTrend(item.price, history.previousPrice, history.marketNote);
+
   return {
     ...item,
     sellerName: item.sellerName || seller.sellerName,
     sellerLocation: item.sellerLocation || seller.sellerLocation,
+    previousMonthPrice: history.previousPrice,
+    priceTrend: trend,
   };
 });
 

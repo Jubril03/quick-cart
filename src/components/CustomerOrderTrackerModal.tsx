@@ -58,23 +58,23 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto space-y-5 animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+        <div className="flex items-start justify-between border-b border-zinc-100 pb-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-zinc-100 text-black flex items-center justify-center shrink-0">
               <Package className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-extrabold text-lg text-slate-900">
-                Track Supermarket Order
+              <h3 className="font-extrabold text-lg text-zinc-900">
+                Track Grocery Order
               </h3>
-              <p className="text-xs text-slate-500">
-                Live packing & delivery progress across Moniya & Ibadan
+              <p className="text-xs text-zinc-500">
+                Live dispatch & delivery progress across Moniya & Ibadan
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-black hover:bg-zinc-100 transition"
           >
             <X className="w-5 h-5" />
           </button>
@@ -83,18 +83,18 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
         {/* Search Bar */}
         <form onSubmit={handleSearch} className="flex gap-2">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+            <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Enter Order # (e.g. 104) or Phone Number"
-              className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-slate-50"
+              className="w-full pl-9 pr-3 py-2.5 text-xs rounded-xl border border-zinc-300 focus:outline-none focus:ring-1 focus:ring-black bg-zinc-50"
             />
           </div>
           <button
             type="submit"
-            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition"
+            className="px-4 py-2.5 rounded-xl bg-black hover:bg-zinc-800 text-white font-semibold text-xs transition"
           >
             Track
           </button>
@@ -103,7 +103,7 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
         {/* Quick Recent Order Chips */}
         {orders.length > 0 && (
           <div className="space-y-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+            <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider block">
               Recent Orders on This Device:
             </span>
             <div className="flex flex-wrap gap-1.5">
@@ -115,8 +115,8 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
                     onClick={() => setSelectedOrder(ord)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
                       isSelected
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        ? 'bg-black text-white shadow-xs'
+                        : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
                     }`}
                   >
                     <span>Order #{ord.orderNumber}</span>
@@ -130,12 +130,12 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
 
         {/* Active Tracked Order View */}
         {selectedOrder ? (
-          <div className="border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 bg-slate-50/50">
+          <div className="border border-zinc-200 rounded-xl p-4 sm:p-5 space-y-4 bg-zinc-50">
             {/* Top Row */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 pb-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="font-black text-lg text-slate-900">
+                  <span className="font-black text-lg text-zinc-900">
                     Order #{selectedOrder.orderNumber}
                   </span>
                   <OrderStatusPill
@@ -143,21 +143,21 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
                     orderType={selectedOrder.location.type}
                   />
                 </div>
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-zinc-500">
                   Placed {selectedOrder.createdAt} · Customer: {selectedOrder.customerName}
                 </span>
               </div>
 
               <div className="text-left sm:text-right">
-                <div className="text-[11px] text-slate-400">Total Bill</div>
-                <div className="text-lg font-black text-blue-700">
+                <div className="text-[11px] text-zinc-400">Total Bill</div>
+                <div className="text-lg font-black text-black">
                   {formatNaira(selectedOrder.total)}
                 </div>
               </div>
             </div>
 
             {/* Visual Timeline */}
-            <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-2xs">
+            <div className="bg-white p-4 rounded-xl border border-zinc-200 shadow-2xs">
               <OrderTimeline
                 status={selectedOrder.status}
                 orderType={selectedOrder.location.type}
@@ -165,41 +165,41 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
             </div>
 
             {/* Location & Delivery Info */}
-            <div className="bg-white p-3.5 rounded-xl border border-slate-200 text-xs space-y-2">
-              <div className="flex items-center gap-2 text-slate-900 font-bold">
-                <MapPin className="w-4 h-4 text-blue-600 shrink-0" />
+            <div className="bg-white p-3.5 rounded-xl border border-zinc-200 text-xs space-y-2">
+              <div className="flex items-center gap-2 text-zinc-900 font-bold">
+                <MapPin className="w-4 h-4 text-black shrink-0" />
                 <span>
                   {selectedOrder.location.type === 'pickup'
                     ? `Store Pickup: ${selectedOrder.location.branchName}`
                     : `Home Delivery: ${selectedOrder.location.area}`}
                 </span>
               </div>
-              <p className="text-slate-600 pl-6">{selectedOrder.location.address}</p>
+              <p className="text-zinc-600 pl-6">{selectedOrder.location.address}</p>
               {selectedOrder.location.landmark && (
-                <p className="text-slate-500 pl-6 text-[11px]">
+                <p className="text-zinc-500 pl-6 text-[11px]">
                   Landmark: {selectedOrder.location.landmark}
                 </p>
               )}
-              <div className="flex items-center gap-1.5 pl-6 text-slate-500 text-[11px]">
-                <Clock className="w-3.5 h-3.5 text-blue-600" />
+              <div className="flex items-center gap-1.5 pl-6 text-zinc-500 text-[11px]">
+                <Clock className="w-3.5 h-3.5 text-black" />
                 <span>ETA: {selectedOrder.location.estimatedTime}</span>
               </div>
             </div>
 
             {/* Ordered Items Preview */}
-            <div className="bg-white p-3.5 rounded-xl border border-slate-200 text-xs space-y-1.5">
-              <div className="font-bold text-slate-800 text-[11px] uppercase tracking-wider mb-1">
+            <div className="bg-white p-3.5 rounded-xl border border-zinc-200 text-xs space-y-1.5">
+              <div className="font-bold text-zinc-800 text-[11px] uppercase tracking-wider mb-1">
                 Order Items ({selectedOrder.items.reduce((a, b) => a + b.quantity, 0)}):
               </div>
               {selectedOrder.items.map((it, idx) => (
-                <div key={idx} className="flex justify-between text-slate-700">
+                <div key={idx} className="flex justify-between text-zinc-700">
                   <span>
                     {it.quantity}x {it.name}
                   </span>
-                  <span className="font-semibold text-slate-900">{formatNaira(it.total)}</span>
+                  <span className="font-semibold text-zinc-900">{formatNaira(it.total)}</span>
                 </div>
               ))}
-              <div className="border-t border-slate-100 pt-2 flex justify-between text-slate-500 font-medium">
+              <div className="border-t border-zinc-100 pt-2 flex justify-between text-zinc-500 font-medium">
                 <span>Delivery:</span>
                 <span>{selectedOrder.deliveryFee > 0 ? formatNaira(selectedOrder.deliveryFee) : 'FREE (Pickup)'}</span>
               </div>
@@ -213,7 +213,7 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
                   onClose();
                   onOpenOrderReceipt(selectedOrder);
                 }}
-                className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5"
+                className="flex-1 py-2 rounded-xl bg-black hover:bg-zinc-800 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5"
               >
                 <Receipt className="w-4 h-4" />
                 <span>View Full Receipt / Invoice</span>
@@ -223,7 +223,7 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
                 href={`https://wa.me/2348083918979?text=Hello%20QuickCart%2C%20checking%20status%20for%20Order%20%23${selectedOrder.orderNumber}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition flex items-center justify-center gap-1.5"
+                className="py-2 px-4 rounded-xl border border-black bg-white hover:bg-zinc-100 text-black font-semibold text-xs transition flex items-center justify-center gap-1.5"
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>WhatsApp Support (+2348083918979)</span>
@@ -231,16 +231,16 @@ export const CustomerOrderTrackerModal: React.FC<CustomerOrderTrackerModalProps>
             </div>
           </div>
         ) : (
-          <div className="p-8 text-center text-slate-400 text-xs">
+          <div className="p-8 text-center text-zinc-400 text-xs">
             Enter your order number above to inspect live preparation and delivery status.
           </div>
         )}
 
-        <div className="pt-2 border-t border-slate-100 flex justify-end">
+        <div className="pt-2 border-t border-zinc-100 flex justify-end">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition"
+            className="px-4 py-2 rounded-xl border border-zinc-300 hover:bg-zinc-100 text-zinc-700 text-xs font-semibold transition"
           >
             Close Tracker
           </button>

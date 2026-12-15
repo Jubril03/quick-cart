@@ -36,12 +36,15 @@ import {
   ShieldCheck,
   Info,
   History,
-  RotateCcw
+  RotateCcw,
+  TrendingDown,
+  TrendingUp,
+  Utensils
 } from 'lucide-react';
 import { CATALOG, formatNaira } from './catalogData.ts';
 import { SAMPLE_PHOTOS, convertToRasterBase64, SamplePhoto } from './utils/imageHelper.ts';
 import { STORE_BRANCHES, DELIVERY_ZONES, reverseGeocodeCoordinates } from './locationData.ts';
-import { CatalogItem, CompletedOrder, ParseApiResponse, OrderLocation, PaymentMethodType } from './types.ts';
+import { CatalogItem, CompletedOrder, ParseApiResponse, OrderLocation, PaymentMethodType, PriceTrendDirection } from './types.ts';
 import { OrderTimeline, OrderStatusPill, OrderStatus } from './components/OrderTimeline.tsx';
 import { NotificationToast, AppNotification, playNotificationChime } from './components/NotificationToast.tsx';
 import { StoreInfoModal } from './components/StoreInfoModal.tsx';
@@ -50,6 +53,8 @@ import { CustomerOrderTrackerModal } from './components/CustomerOrderTrackerModa
 import { DeliveryZonesModal } from './components/DeliveryZonesModal.tsx';
 import { FaqSection } from './components/FaqSection.tsx';
 import { MyOrdersModal } from './components/MyOrdersModal.tsx';
+import { PriceTrendBadge, PriceTrendsFilterBar, PriceTrendModal } from './components/PriceTrends.tsx';
+import { FoodTimetableSection } from './components/FoodTimetableSection.tsx';
 
 const STORAGE_ORDERS_KEY = 'quickcart_orders_v5';
 const STORAGE_CART_KEY = 'quickcart_active_cart_v4';
@@ -266,6 +271,7 @@ export default function App() {
   });
 
   const [confirmedOrder, setConfirmedOrder] = useState<CompletedOrder | null>(null);
+  const [showOrderTimetable, setShowOrderTimetable] = useState<boolean>(false);
 
   // Admin lock & filter
   const [adminPassword, setAdminPassword] = useState('');
@@ -276,6 +282,9 @@ export default function App() {
   // Catalog search & filter
   const [catalogSearch, setCatalogSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [selectedTrendFilter, setSelectedTrendFilter] = useState<'all' | PriceTrendDirection>('all');
+  const [inspectedTrendItem, setInspectedTrendItem] = useState<CatalogItem | null>(null);
+  const [stockAlert, setStockAlert] = useState<{ itemId: string; message: string } | null>(null);
 
   // Mock Browser Notifications State
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
@@ -341,11 +350,31 @@ export default function App() {
   const orderGrandTotal = cartSubtotal + deliveryFee;
   const cartItemCount = cartItems.reduce((acc, curr) => acc + curr.quantity, 0);
 
-  // Cart modifiers
+  // Cart modifiers with Live Stock Enforcement
   const updateQty = (id: string, delta: number) => {
+    const targetItem = CATALOG.find((c) => c.id === id);
+    const maxStock = targetItem?.stockCount ?? 999;
+
+    if (maxStock <= 0) {
+      setStockAlert({
+        itemId: id,
+        message: `"${targetItem?.name || 'This item'}" is currently out of stock.`,
+      });
+      setTimeout(() => setStockAlert(null), 3000);
+      return;
+    }
+
     setCart((prev) => {
       const current = prev[id] || 0;
-      const next = Math.max(0, current + delta);
+      if (delta > 0 && current >= maxStock) {
+        setStockAlert({
+          itemId: id,
+          message: `Only ${maxStock} in stock for "${targetItem?.name}". Maximum stock reached.`,
+        });
+        setTimeout(() => setStockAlert(null), 3000);
+        return prev;
+      }
+      const next = Math.min(maxStock, Math.max(0, current + delta));
       const updated = { ...prev };
       if (next === 0) {
         delete updated[id];
@@ -371,8 +400,16 @@ export default function App() {
     setTextInput('');
   };
 
-  // Reorder handlers for My Orders modal
+  // Reorder handlers for My Orders modal with stock validation
   const handleAddToCartFromModal = (item: CatalogItem, quantity: number = 1) => {
+    if ((item.stockCount ?? 0) <= 0) {
+      setStockAlert({
+        itemId: item.id,
+        message: `"${item.name}" is currently out of stock at all market stalls.`,
+      });
+      setTimeout(() => setStockAlert(null), 3000);
+      return;
+    }
     updateQty(item.id, quantity);
     playNotificationChime();
   };
@@ -563,9 +600,34 @@ export default function App() {
 
       setCart((prev) => {
         const next = { ...prev };
+        const outOfStockItems: string[] = [];
+        const cappedItems: string[] = [];
+
         for (const [id, qty] of Object.entries(data.cart)) {
-          next[id] = (next[id] || 0) + qty;
+          const item = CATALOG.find((c) => c.id === id);
+          const maxStock = item?.stockCount ?? 999;
+          if (maxStock <= 0) {
+            outOfStockItems.push(item?.name || id);
+            continue;
+          }
+          const current = next[id] || 0;
+          const allowed = Math.min(maxStock - current, qty);
+          if (allowed > 0) {
+            next[id] = current + allowed;
+            if (allowed < qty) {
+              cappedItems.push(`${item?.name || id} (capped at ${maxStock} in stock)`);
+            }
+          } else {
+            cappedItems.push(`${item?.name || id} (already at max stock ${maxStock})`);
+          }
         }
+
+        if (outOfStockItems.length > 0) {
+          setErrorMsg(`Stock Notice: ${outOfStockItems.join(', ')} is currently out of stock and was not added.`);
+        } else if (cappedItems.length > 0) {
+          setErrorMsg(`Stock Notice: ${cappedItems.join(', ')}.`);
+        }
+
         return next;
       });
 
@@ -724,8 +786,11 @@ export default function App() {
     const matchesCategory = selectedCategory === 'All' || item.category === selectedCategory;
     const matchesSearch =
       item.name.toLowerCase().includes(catalogSearch.toLowerCase()) ||
-      item.aliases.some((a) => a.toLowerCase().includes(catalogSearch.toLowerCase()));
-    return matchesCategory && matchesSearch;
+      item.aliases.some((a) => a.toLowerCase().includes(catalogSearch.toLowerCase())) ||
+      (item.sellerName && item.sellerName.toLowerCase().includes(catalogSearch.toLowerCase()));
+    const matchesTrend =
+      selectedTrendFilter === 'all' || item.priceTrend?.direction === selectedTrendFilter;
+    return matchesCategory && matchesSearch && matchesTrend;
   });
 
   // Admin filtered orders by status
@@ -743,145 +808,86 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans selection:bg-blue-100 selection:text-blue-900">
-      {/* Top Operational Status Ribbon */}
-      <div className="bg-slate-900 text-slate-200 text-xs py-1.5 px-4 border-b border-slate-800">
-        <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-2 w-2 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-            </span>
-            <span className="font-medium text-slate-300">
-              Moniya Store Open (7:30 AM to 9:30 PM) • Instant Express Dispatch in Ibadan
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3 text-[11px] text-slate-400">
-            <button
-              onClick={() => setIsMyOrdersOpen(true)}
-              className="hover:text-emerald-300 flex items-center gap-1 transition text-emerald-400 font-medium"
-            >
-              <History className="w-3 h-3 text-emerald-400" />
-              <span>My Orders</span>
-            </button>
-            <span className="text-slate-700">·</span>
-            <button
-              onClick={() => setIsUnitGuideOpen(true)}
-              className="hover:text-amber-300 flex items-center gap-1 transition"
-            >
-              <Scale className="w-3 h-3 text-amber-400" />
-              <span>Unit Guide (Congo/Derica)</span>
-            </button>
-            <span className="text-slate-700">·</span>
-            <button
-              onClick={() => setIsDeliveryZonesOpen(true)}
-              className="hover:text-blue-300 flex items-center gap-1 transition"
-            >
-              <Truck className="w-3 h-3 text-blue-400" />
-              <span>Delivery Zones</span>
-            </button>
-            <span className="text-slate-700">·</span>
-            <button
-              onClick={() => setIsStoreInfoOpen(true)}
-              className="hover:text-emerald-300 flex items-center gap-1 transition"
-            >
-              <Store className="w-3 h-3 text-emerald-400" />
-              <span>Store & Accounts</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-white border-b border-slate-200/80 shadow-xs backdrop-blur-md">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-700 via-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
-              <ShoppingBag className="w-5 h-5" />
+    <div className="min-h-screen bg-white text-zinc-950 flex flex-col font-sans selection:bg-black selection:text-white">
+      {/* Minimalist Monochrome Header */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-zinc-200 transition-all">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-black flex items-center justify-center text-white shrink-0 transition-transform duration-200 hover:scale-105">
+              <ShoppingBag className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-lg text-slate-900 tracking-tight">QuickCart</span>
-                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                  <MapPin className="w-3 h-3 text-emerald-700" />
-                  Moniya, Ibadan
+                <span className="font-extrabold text-lg sm:text-xl text-black tracking-tight">QuickCart</span>
+                <span className="hidden sm:inline text-zinc-300">·</span>
+                <span className="hidden sm:inline-flex items-center gap-1 text-xs font-medium text-zinc-500">
+                  <MapPin className="w-3 h-3 text-zinc-400" />
+                  Moniya & Ibadan
                 </span>
               </div>
-              <p className="text-xs text-slate-500 hidden sm:block">
-                Moniya Flagship Store & Express Delivery in Ibadan • Snap handwritten lists or receipts
-              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Customer My Orders Button */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setIsMyOrdersOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 hover:border-emerald-400 bg-emerald-50/50 hover:bg-emerald-50 text-emerald-900 text-xs font-bold transition shadow-2xs"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 hover:border-black bg-white text-zinc-900 text-xs font-semibold transition-all cursor-pointer active:scale-95"
               title="View previous grocery orders & reorder frequent items"
             >
-              <History className="w-3.5 h-3.5 text-emerald-600" />
+              <History className="w-3.5 h-3.5" />
               <span>My Orders</span>
-              {orders.length > 0 && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 hidden sm:inline-block"></span>
-              )}
             </button>
 
-            {/* Customer Track Order Button */}
             <button
               onClick={() => setIsOrderTrackerOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:border-blue-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 hover:border-black bg-white text-zinc-900 text-xs font-semibold transition-all active:scale-95 cursor-pointer"
               title="Track existing order"
             >
-              <Clock className="w-3.5 h-3.5 text-blue-600" />
-              <span className="hidden sm:inline">Track Order</span>
+              <Clock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Track</span>
             </button>
 
             {cartItemCount > 0 && (
               <button
                 onClick={() => setActiveTab('shop')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-black text-white text-xs font-semibold hover:bg-zinc-800 transition-all active:scale-95 cursor-pointer"
               >
-                <span>Cart:</span>
-                <span className="bg-blue-600 text-white px-1.5 py-0.2 rounded-full text-[11px]">
-                  {cartItemCount}
-                </span>
-                <span className="font-bold">{formatNaira(cartSubtotal)}</span>
+                <span>{cartItemCount}</span>
+                <span className="text-zinc-400">·</span>
+                <span>{formatNaira(cartSubtotal)}</span>
               </button>
             )}
 
-            {/* Notification Bell with Badge & Dropdown */}
+            {/* Notification Bell */}
             <div className="relative">
               <button
                 onClick={() => setShowNotificationMenu(!showNotificationMenu)}
-                className={`relative p-2 rounded-lg border transition ${
+                className={`relative p-2 rounded-lg border transition-all cursor-pointer active:scale-95 ${
                   notifications.filter((n) => !n.read).length > 0
-                    ? 'border-amber-300 bg-amber-50/70 text-amber-800'
-                    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
+                    ? 'border-black bg-zinc-100 text-black'
+                    : 'border-zinc-200 bg-white hover:border-black text-zinc-600 hover:text-black'
                 }`}
-                title="Browser Notifications"
+                title="Notifications"
               >
                 {notifications.filter((n) => !n.read).length > 0 ? (
-                  <BellRing className="w-4 h-4 text-amber-600 animate-pulse" />
+                  <BellRing className="w-4 h-4 text-black" />
                 ) : (
-                  <Bell className="w-4 h-4 text-slate-500" />
+                  <Bell className="w-4 h-4" />
                 )}
                 {notifications.filter((n) => !n.read).length > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
+                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-black text-white text-[10px] font-bold flex items-center justify-center">
                     {notifications.filter((n) => !n.read).length}
                   </span>
                 )}
               </button>
 
-              {/* Notification Drawer Dropdown */}
               {showNotificationMenu && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-2">
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-xl shadow-2xl border border-zinc-200 p-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <div className="flex items-center justify-between pb-2 border-b border-zinc-100 mb-2">
                     <div className="flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-blue-600" />
-                      <span className="font-bold text-xs text-slate-900">
-                        Browser Push Notifications
+                      <Bell className="w-3.5 h-3.5 text-black" />
+                      <span className="font-bold text-xs text-black">
+                        Notifications
                       </span>
                     </div>
                     {notifications.length > 0 && (
@@ -890,7 +896,7 @@ export default function App() {
                           setNotifications([]);
                           setShowNotificationMenu(false);
                         }}
-                        className="text-[11px] text-slate-400 hover:text-red-600 transition"
+                        className="text-[11px] text-zinc-500 hover:text-black transition cursor-pointer"
                       >
                         Clear all
                       </button>
@@ -898,23 +904,21 @@ export default function App() {
                   </div>
 
                   {notifications.length === 0 ? (
-                    <div className="py-6 text-center text-xs text-slate-400">
-                      No notifications yet. When an admin updates an order to &ldquo;Ready for Pickup&rdquo; or &ldquo;Delivered&rdquo;, a mock browser notification will chime here!
+                    <div className="py-6 text-center text-xs text-zinc-400">
+                      No notifications yet. Order status updates will appear here.
                     </div>
                   ) : (
                     <div className="max-h-72 overflow-y-auto space-y-2">
                       {notifications.map((notif) => (
                         <div
                           key={notif.id}
-                          className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 hover:border-blue-200 transition text-xs space-y-1"
+                          className="p-2.5 rounded-lg bg-zinc-50 border border-zinc-200 hover:border-black transition text-xs space-y-1"
                         >
                           <div className="flex items-center justify-between">
-                            <span className="font-bold text-slate-900 flex items-center gap-1">
-                              <span>{notif.title}</span>
-                            </span>
-                            <span className="text-[10px] text-slate-400">{notif.createdAt}</span>
+                            <span className="font-bold text-black">{notif.title}</span>
+                            <span className="text-[10px] text-zinc-400">{notif.createdAt}</span>
                           </div>
-                          <p className="text-[11px] text-slate-600 leading-snug">{notif.body}</p>
+                          <p className="text-[11px] text-zinc-600 leading-snug">{notif.body}</p>
                           <div className="pt-1 flex justify-end">
                             <button
                               onClick={() => {
@@ -922,7 +926,7 @@ export default function App() {
                                 if (ord) setConfirmedOrder(ord);
                                 setShowNotificationMenu(false);
                               }}
-                              className="text-[10px] font-bold text-blue-600 hover:underline"
+                              className="text-[10px] font-bold text-black underline cursor-pointer"
                             >
                               View Order #{notif.orderNumber} &rarr;
                             </button>
@@ -937,112 +941,125 @@ export default function App() {
           </div>
         </div>
 
-        {/* Tab switcher */}
-        <div className="max-w-4xl mx-auto px-4 flex gap-1 border-t border-slate-100 pt-1 pb-1 overflow-x-auto text-sm">
-          <button
-            onClick={() => setActiveTab('shop')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition ${
-              activeTab === 'shop'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Camera className="w-4 h-4" />
-            <span>Order (Photo & Text)</span>
-          </button>
+        {/* Clean Tab Navigation */}
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 flex items-center justify-between border-t border-zinc-100 overflow-x-auto text-sm">
+          <div className="flex items-center gap-6">
+            <button
+              onClick={() => setActiveTab('shop')}
+              className={`flex items-center gap-2 py-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'shop'
+                  ? 'border-black text-black'
+                  : 'border-transparent text-zinc-500 hover:text-black'
+              }`}
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>Order</span>
+            </button>
 
-          <button
-            onClick={() => setActiveTab('catalog')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition ${
-              activeTab === 'catalog'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Store className="w-4 h-4" />
-            <span>Catalog ({CATALOG.length})</span>
-          </button>
+            <button
+              onClick={() => setActiveTab('catalog')}
+              className={`flex items-center gap-2 py-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'catalog'
+                  ? 'border-black text-black'
+                  : 'border-transparent text-zinc-500 hover:text-black'
+              }`}
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>Catalog ({CATALOG.length})</span>
+            </button>
 
-          <button
-            onClick={() => setActiveTab('admin')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition relative ${
-              activeTab === 'admin'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Lock className="w-4 h-4" />
-            <span>Store Admin & Timeline</span>
-            {orders.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[11px] bg-amber-500 text-white font-bold">
-                {orders.length}
-              </span>
-            )}
-          </button>
+            <button
+              onClick={() => setActiveTab('admin')}
+              className={`flex items-center gap-2 py-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'admin'
+                  ? 'border-black text-black'
+                  : 'border-transparent text-zinc-500 hover:text-black'
+              }`}
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Dispatch</span>
+              {orders.length > 0 && (
+                <span className="text-[10px] font-bold text-zinc-500">({orders.length})</span>
+              )}
+            </button>
+          </div>
+
+          <div className="hidden md:flex items-center gap-3 text-xs text-zinc-500">
+            <button
+              onClick={() => setIsUnitGuideOpen(true)}
+              className="hover:text-black transition cursor-pointer font-medium"
+            >
+              Unit Guide
+            </button>
+            <span className="text-zinc-300">·</span>
+            <button
+              onClick={() => setIsDeliveryZonesOpen(true)}
+              className="hover:text-black transition cursor-pointer font-medium"
+            >
+              Delivery Zones
+            </button>
+            <span className="text-zinc-300">·</span>
+            <button
+              onClick={() => setIsStoreInfoOpen(true)}
+              className="hover:text-black transition cursor-pointer font-medium"
+            >
+              Accounts & Hubs
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6">
+      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10">
         {/* TAB 1: SHOP & ORDER FLOW */}
         {activeTab === 'shop' && (
-          <div className="space-y-6">
-            {/* Hero Banner */}
-            <div className="bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 rounded-2xl p-5 sm:p-6 text-white shadow-md relative overflow-hidden">
-              <div className="relative z-10 max-w-xl">
-                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/15 text-blue-100 text-xs font-semibold mb-3 backdrop-blur-xs">
-                  <MapPin className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Pickup in Moniya or Express Delivery across Ibadan</span>
-                </div>
-                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
-                  <span className="block">Snap your grocery list.</span>
-                  <span className="block text-blue-200 mt-1">Get your bill in seconds.</span>
-                </h1>
-                <p className="mt-2 text-sm text-blue-100 leading-relaxed">
-                  Snap a photo of your handwritten paper list or old receipt, or type your items in
-                  Pidgin or English. Pick up at our Moniya store or get doorstep delivery across Ibadan!
-                </p>
+          <div className="space-y-8">
+            {/* Editorial Monochrome Hero */}
+            <div className="space-y-3 pb-2">
+              <div className="text-[11px] font-bold uppercase tracking-widest text-zinc-500">
+                Moniya · Bodija · Ojoo · Direct Open-Market Bridge
               </div>
-              <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none translate-x-8 translate-y-8">
-                <Receipt className="w-64 h-64 text-white" />
-              </div>
+              <h1 className="text-3xl sm:text-5xl font-extrabold text-black tracking-tight leading-[1.08] max-w-2xl">
+                Snap your list. <br />
+                Get market prices instantly.
+              </h1>
+              <p className="text-sm sm:text-base text-zinc-600 leading-relaxed max-w-xl">
+                QuickCart connects buyers directly to verified market stalls in Ibadan. Upload a handwritten note or type in English or Pidgin to build your order at real stall prices.
+              </p>
             </div>
 
-            {/* Input Selection Tabs: Photo vs Text */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 shadow-xs">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-4">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-slate-700">Input Mode:</span>
-                  <div className="flex bg-slate-100 p-1 rounded-xl">
-                    <button
-                      onClick={() => setInputMode('photo')}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                        inputMode === 'photo'
-                          ? 'bg-white text-blue-700 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>Upload / Snap Photo</span>
-                    </button>
-                    <button
-                      onClick={() => setInputMode('text')}
-                      className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                        inputMode === 'text'
-                          ? 'bg-white text-blue-700 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>Type Messy Text / Pidgin</span>
-                    </button>
-                  </div>
+            {/* Input Selection Card: Photo vs Text */}
+            <div className="bg-white rounded-2xl border border-zinc-200 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-4 mb-5">
+                <div className="flex bg-zinc-100 p-1 rounded-lg">
+                  <button
+                    onClick={() => setInputMode('photo')}
+                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      inputMode === 'photo'
+                        ? 'bg-black text-white'
+                        : 'text-zinc-600 hover:text-black'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Photo</span>
+                  </button>
+                  <button
+                    onClick={() => setInputMode('text')}
+                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                      inputMode === 'text'
+                        ? 'bg-black text-white'
+                        : 'text-zinc-600 hover:text-black'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Type List</span>
+                  </button>
                 </div>
 
                 {cartItemCount > 0 && (
                   <button
                     onClick={clearCart}
-                    className="text-xs text-rose-600 hover:text-rose-800 flex items-center gap-1 font-medium"
+                    className="text-xs text-zinc-500 hover:text-black flex items-center gap-1 font-medium cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Clear Cart</span>
@@ -1053,13 +1070,12 @@ export default function App() {
               {/* PHOTO MODE */}
               {inputMode === 'photo' && (
                 <div className="space-y-4">
-                  {/* Photo Upload Box */}
                   <div
                     onClick={() => fileInputRef.current?.click()}
-                    className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition ${
+                    className={`border border-dashed rounded-xl p-8 sm:p-10 text-center cursor-pointer transition ${
                       selectedImage
-                        ? 'border-blue-400 bg-blue-50/40'
-                        : 'border-slate-300 hover:border-blue-500 hover:bg-slate-50'
+                        ? 'border-black bg-zinc-50'
+                        : 'border-zinc-300 hover:border-black hover:bg-zinc-50/70'
                     }`}
                   >
                     <input
@@ -1072,101 +1088,58 @@ export default function App() {
                     />
 
                     {selectedImage ? (
-                      <div className="flex flex-col sm:flex-row items-center gap-4 justify-center">
+                      <div className="flex flex-col sm:flex-row items-center gap-5 justify-center">
                         <div className="relative group">
                           <img
                             src={selectedImage.dataUrl}
                             alt="Uploaded grocery note"
-                            className="w-36 h-36 object-cover rounded-xl border border-slate-200 shadow-xs"
+                            className="w-36 h-36 object-cover rounded-xl border border-zinc-200"
                           />
+                          {isProcessing && (
+                            <div className="absolute inset-0 bg-black/10 rounded-xl overflow-hidden pointer-events-none">
+                              <div className="w-full h-0.5 bg-black absolute animate-scan" />
+                            </div>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setSelectedImage(null);
                             }}
-                            className="absolute -top-2 -right-2 bg-red-600 text-white rounded-full p-1 shadow-md hover:bg-red-700 transition"
+                            className="absolute -top-2 -right-2 bg-black text-white rounded-full p-1 hover:bg-zinc-800 transition cursor-pointer"
                             title="Remove photo"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                         <div className="text-left space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold text-slate-800 text-sm">
-                              {selectedImage.name}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-semibold">
-                              Ready to Scan
-                            </span>
+                          <div className="font-semibold text-black text-sm">
+                            {selectedImage.name}
                           </div>
-                          <p className="text-xs text-slate-500">
-                            Click here to choose a different photo, or press the button below to
-                            extract items.
+                          <p className="text-xs text-zinc-500">
+                            Ready to read. Tap to swap photo or press &ldquo;Build Order&rdquo; below.
                           </p>
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-2">
-                        <div className="w-12 h-12 mx-auto rounded-full bg-blue-50 text-blue-600 flex items-center justify-center">
-                          <Camera className="w-6 h-6" />
+                      <div className="space-y-2.5">
+                        <div className="w-11 h-11 mx-auto rounded-xl bg-zinc-100 text-black flex items-center justify-center">
+                          <Camera className="w-5 h-5" />
                         </div>
-                        <div className="font-semibold text-slate-800 text-sm">
-                          Snap your handwritten list or click to upload
+                        <div className="font-semibold text-black text-sm">
+                          Upload or snap a handwritten list
                         </div>
-                        <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                          Supports phone camera snaps of lined paper, notepad scribbles, or old receipts.
+                        <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                          Works with paper notes, lined sheets, or old receipts.
                         </p>
                         <div className="pt-2">
-                          <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold shadow-xs hover:bg-blue-700 transition">
+                          <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-black bg-white text-black text-xs font-semibold hover:bg-black hover:text-white transition">
                             <Upload className="w-3.5 h-3.5" />
-                            <span>Select Photo / Use Camera</span>
+                            <span>Choose Photo</span>
                           </span>
                         </div>
                       </div>
                     )}
-                  </div>
-
-                  {/* Preloaded Sample Photos to test immediately */}
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                        ⚡ Or test instantly with a sample list:
-                      </span>
-                      <span className="text-xs text-slate-400">1-click test</span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {SAMPLE_PHOTOS.map((sample) => {
-                        const isSelected = selectedImage?.sampleId === sample.id;
-                        return (
-                          <button
-                            key={sample.id}
-                            type="button"
-                            onClick={() => handleSelectSamplePhoto(sample)}
-                            className={`p-3 rounded-xl border text-left transition flex items-start gap-3 ${
-                              isSelected
-                                ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                                : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            <img
-                              src={sample.dataUrl}
-                              alt={sample.title}
-                              className="w-12 h-14 object-cover rounded-md border border-slate-200 shrink-0 bg-white"
-                            />
-                            <div className="min-w-0">
-                              <div className="font-semibold text-xs text-slate-800 truncate">
-                                {sample.title}
-                              </div>
-                              <p className="text-[11px] text-slate-500 line-clamp-2 mt-0.5 leading-snug">
-                                {sample.description}
-                              </p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
                 </div>
               )}
@@ -1174,129 +1147,104 @@ export default function App() {
               {/* TEXT MODE */}
               {inputMode === 'text' && (
                 <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Type your grocery list (Standard English or Nigerian Pidgin):
-                    </label>
-                    <textarea
-                      value={textInput}
-                      onChange={(e) => setTextInput(e.target.value)}
-                      placeholder="e.g. 2 bags of rice, 3 indomie, 1 tin tomato paste, 2 peak milk and one crate of eggs"
-                      rows={3}
-                      className="w-full p-3 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-slate-50/50"
-                    />
-                  </div>
-
-                  {/* Example chips */}
-                  <div>
-                    <span className="text-xs font-semibold text-slate-500 block mb-1.5">
-                      Quick test examples:
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTextInput('2 bags of rice, 3 indomie, one tomato paste and 2 eggs crate')
-                        }
-                        className="px-2.5 py-1 text-xs rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                      >
-                        🌾 2 rice, 3 indomie, tomato, 2 eggs
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTextInput(
-                            'Abeg give me 1 carton indomie, 1 congo of beans, 2kg ijebu garri and 3 peak milk'
-                          )
-                        }
-                        className="px-2.5 py-1 text-xs rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                      >
-                        🇳🇬 Pidgin: 1 carton indomie, beans, garri, milk
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTextInput(
-                            '1 family loaf bread, 1 tin peak milk, 1 box sugar and 1 Milo refill'
-                          )
-                        }
-                        className="px-2.5 py-1 text-xs rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                      >
-                        ☕ Breakfast: Bread, Milk, Sugar, Milo
-                      </button>
-                    </div>
+                  <label className="block text-xs font-semibold text-zinc-700">
+                    Enter your list (English or Pidgin):
+                  </label>
+                  <textarea
+                    value={textInput}
+                    onChange={(e) => setTextInput(e.target.value)}
+                    placeholder="e.g. 2 congo rice, 1 carton indomie, 1 crate eggs, 2 peak milk"
+                    rows={4}
+                    className="w-full p-3.5 text-sm rounded-xl border border-zinc-300 focus:outline-none focus:ring-1 focus:ring-black focus:border-black bg-zinc-50/50 text-black placeholder:text-zinc-400"
+                  />
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-500">
+                    <span>Try:</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTextInput('2 congo of rice, 1 carton indomie, 1 tomato paste and 1 crate of eggs')
+                      }
+                      className="hover:text-black underline underline-offset-2 cursor-pointer"
+                    >
+                      Staples list
+                    </button>
+                    <span className="text-zinc-300">·</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTextInput('Abeg give me 1 carton indomie, 1 congo of beans, 2kg ijebu garri and 3 peak milk')
+                      }
+                      className="hover:text-black underline underline-offset-2 cursor-pointer"
+                    >
+                      Pidgin example
+                    </button>
                   </div>
                 </div>
               )}
 
-              {/* Action Button */}
-              <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs text-slate-500">
+              {/* Action Bar */}
+              <div className="mt-5 pt-4 border-t border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span className="text-xs text-zinc-500">
                   {inputMode === 'photo'
                     ? selectedImage
-                      ? 'Photo ready for multimodal scan'
-                      : 'Choose photo or sample above'
-                    : 'Text ready for processing'}
+                      ? 'Photo selected and ready'
+                      : 'Select a photo to begin'
+                    : textInput.trim()
+                    ? 'Ready to match items'
+                    : 'Type items to begin'}
                 </span>
 
                 <button
                   type="button"
                   onClick={handleParse}
                   disabled={isProcessing}
-                  className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-98 text-white font-semibold text-sm shadow-md shadow-blue-500/20 transition flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="px-5 py-2.5 rounded-lg bg-black hover:bg-zinc-800 active:scale-[0.98] text-white font-semibold text-xs sm:text-sm transition flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isProcessing ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>{processingStatus || 'Scanning...'}</span>
+                      <span>{processingStatus || 'Reading list...'}</span>
                     </>
                   ) : (
                     <>
-                      <Sparkles className="w-4 h-4 text-amber-300" />
-                      <span>{inputMode === 'photo' ? 'Scan & Build Bill' : 'Build My Order'}</span>
+                      <span>{inputMode === 'photo' ? 'Read & Build Bill' : 'Build Order'}</span>
+                      <ArrowRight className="w-4 h-4" />
                     </>
                   )}
                 </button>
               </div>
 
-              {/* Error Display */}
               {errorMsg && (
-                <div className="mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <div className="mt-4 p-3 rounded-lg bg-zinc-100 border border-zinc-300 text-zinc-900 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   <span>{errorMsg}</span>
                 </div>
               )}
             </div>
 
-            {/* AI Scan Feedback Bubble */}
+            {/* Parse Result Summary */}
             {lastParseResult && (
-              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 shadow-xs">
+              <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 sm:p-5">
                 <div className="flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                    <Sparkles className="w-4 h-4" />
+                  <div className="w-8 h-8 rounded-lg bg-black text-white flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-4 h-4" />
                   </div>
-                  <div className="flex-1 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-sm text-emerald-900">
-                        {lastParseResult.summary}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-200/80 text-emerald-900 text-[10px] font-bold">
-                        Items Scanned
-                      </span>
+                  <div className="flex-1 space-y-1.5 min-w-0">
+                    <div className="font-bold text-sm text-black">
+                      {lastParseResult.summary}
                     </div>
 
                     {lastParseResult.transcription && (
-                      <div className="mt-1 text-xs text-slate-700 bg-white/70 rounded-lg p-2.5 border border-emerald-100 font-mono">
-                        <span className="font-semibold text-emerald-800">Identified Items: </span>
+                      <div className="text-xs text-zinc-700 bg-white rounded-lg p-2.5 border border-zinc-200 font-mono">
                         {lastParseResult.transcription}
                       </div>
                     )}
 
                     {lastParseResult.unmatchedNotes && lastParseResult.unmatchedNotes.length > 0 && (
-                      <div className="mt-2 text-xs text-amber-800 bg-amber-50 rounded-lg p-2 border border-amber-200 flex items-start gap-1.5">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                      <div className="text-xs text-zinc-700 bg-white rounded-lg p-2.5 border border-zinc-300 flex items-start gap-1.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-black" />
                         <div>
-                          <span className="font-semibold">Items not in catalog: </span>
+                          <span className="font-semibold text-black">Not found: </span>
                           {lastParseResult.unmatchedNotes.join('; ')}
                         </div>
                       </div>
@@ -1307,47 +1255,46 @@ export default function App() {
             )}
 
             {/* GENERATED BILL / ORDER SUMMARY & LOCATION SELECTION */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+            <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
+              <div className="p-5 sm:p-6 border-b border-zinc-100 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <Receipt className="w-5 h-5 text-blue-600" />
+                  <Receipt className="w-5 h-5 text-black" />
                   <div>
-                    <h2 className="font-bold text-base text-slate-800">Your Supermarket Order & Bill</h2>
-                    <p className="text-xs text-slate-500">
-                      Review items, choose delivery location or store pickup
+                    <h2 className="font-bold text-base text-black tracking-tight">Your Order & Bill</h2>
+                    <p className="text-xs text-zinc-500">
+                      Review items, choose delivery zone or pickup hub
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right">
-                  <div className="text-xs text-slate-500">Grand Total</div>
-                  <div className="text-xl font-extrabold text-blue-700">{formatNaira(orderGrandTotal)}</div>
+                  <div className="text-[11px] uppercase tracking-wider text-zinc-400 font-semibold">Total</div>
+                  <div className="text-xl font-extrabold text-black tracking-tight">{formatNaira(orderGrandTotal)}</div>
                 </div>
               </div>
 
               {cartItems.length === 0 ? (
-                <div className="p-8 text-center text-slate-500 space-y-2">
-                  <ShoppingBag className="w-12 h-12 mx-auto text-slate-300" />
-                  <div className="font-semibold text-sm">No items in your order yet</div>
-                  <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                    Snap a photo of your handwritten grocery list above, or browse the Store Catalog
-                    to add items directly.
+                <div className="p-10 text-center text-zinc-500 space-y-2.5">
+                  <ShoppingBag className="w-10 h-10 mx-auto text-zinc-300" />
+                  <div className="font-semibold text-sm text-black">No items in your order yet</div>
+                  <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                    Upload a list above, or browse the catalog to add items directly.
                   </p>
                   <button
                     onClick={() => setActiveTab('catalog')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 text-xs font-semibold hover:bg-blue-100 transition mt-2"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-black bg-white text-black text-xs font-semibold hover:bg-black hover:text-white transition mt-2 cursor-pointer"
                   >
                     <span>Browse Catalog</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (
-                <div className="p-4 sm:p-6 space-y-6">
+                <div className="p-5 sm:p-6 space-y-6">
                   {/* Table of Items */}
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                       <thead>
-                        <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                        <tr className="border-b border-zinc-200 text-[11px] font-semibold text-zinc-500 uppercase tracking-wider">
                           <th className="py-2.5 pr-2">Item</th>
                           <th className="py-2.5 px-2 text-right">Unit Price</th>
                           <th className="py-2.5 px-2 text-center">Qty</th>
@@ -1355,14 +1302,14 @@ export default function App() {
                           <th className="py-2.5 pl-2 w-8"></th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-zinc-100">
                         {cartItems.map((item) => (
-                          <tr key={item.id} className="hover:bg-slate-50/70 transition">
+                          <tr key={item.id} className="hover:bg-zinc-50/70 transition">
                             <td className="py-3 pr-2">
-                              <div className="font-semibold text-slate-800 text-sm">{item.name}</div>
-                              <div className="text-xs text-slate-400">{item.unit}</div>
+                              <div className="font-semibold text-zinc-900 text-sm">{item.name}</div>
+                              <div className="text-xs text-zinc-400">{item.unit}</div>
                             </td>
-                            <td className="py-3 px-2 text-right text-slate-600 text-sm">
+                            <td className="py-3 px-2 text-right text-zinc-600 text-sm">
                               {formatNaira(item.price)}
                             </td>
                             <td className="py-3 px-2">
@@ -1370,32 +1317,32 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => updateQty(item.id, -1)}
-                                  className="w-7 h-7 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 flex items-center justify-center transition"
+                                  className="w-7 h-7 rounded-md border border-zinc-300 bg-white text-black hover:bg-zinc-100 flex items-center justify-center transition cursor-pointer"
                                   title="Reduce quantity"
                                 >
                                   <Minus className="w-3 h-3" />
                                 </button>
-                                <span className="w-8 text-center font-bold text-sm text-slate-800">
+                                <span className="w-8 text-center font-bold text-sm text-black">
                                   {item.quantity}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={() => updateQty(item.id, 1)}
-                                  className="w-7 h-7 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 flex items-center justify-center transition"
+                                  className="w-7 h-7 rounded-md border border-zinc-300 bg-white text-black hover:bg-zinc-100 flex items-center justify-center transition cursor-pointer"
                                   title="Increase quantity"
                                 >
                                   <Plus className="w-3 h-3" />
                                 </button>
                               </div>
                             </td>
-                            <td className="py-3 pl-2 text-right font-bold text-slate-900 text-sm">
+                            <td className="py-3 pl-2 text-right font-bold text-black text-sm">
                               {formatNaira(item.lineTotal)}
                             </td>
                             <td className="py-3 pl-2 text-right">
                               <button
                                 type="button"
                                 onClick={() => removeItem(item.id)}
-                                className="text-slate-400 hover:text-red-600 p-1 rounded-md transition"
+                                className="text-zinc-400 hover:text-black p-1 rounded-md transition cursor-pointer"
                                 title="Remove item"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -1408,57 +1355,56 @@ export default function App() {
                   </div>
 
                   {/* LOCATION & FULFILLMENT SECTION */}
-                  <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border border-slate-200/90 space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                  <div className="bg-zinc-50 rounded-xl p-4 sm:p-5 border border-zinc-200 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-zinc-200 pb-3">
                       <div className="flex items-center gap-2">
-                        <MapPin className="w-4 h-4 text-blue-600" />
-                        <span className="font-bold text-sm text-slate-800">
-                          Location & Fulfillment Method
+                        <MapPin className="w-4 h-4 text-black" />
+                        <span className="font-bold text-sm text-black">
+                          Fulfillment & Location
                         </span>
                       </div>
 
                       {/* Delivery vs Pickup Toggle */}
-                      <div className="flex bg-white border border-slate-200 p-1 rounded-xl shadow-xs self-start sm:self-auto">
+                      <div className="flex bg-white border border-zinc-200 p-1 rounded-lg self-start sm:self-auto">
                         <button
                           type="button"
                           onClick={() => setFulfillmentType('delivery')}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
                             fulfillmentType === 'delivery'
-                              ? 'bg-blue-600 text-white shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-black text-white'
+                              : 'text-zinc-600 hover:text-black'
                           }`}
                         >
                           <Truck className="w-3.5 h-3.5" />
-                          <span>Home Delivery</span>
+                          <span>Delivery</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => setFulfillmentType('pickup')}
-                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
                             fulfillmentType === 'pickup'
-                              ? 'bg-blue-600 text-white shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
+                              ? 'bg-black text-white'
+                              : 'text-zinc-600 hover:text-black'
                           }`}
                         >
                           <Store className="w-3.5 h-3.5" />
-                          <span>Store Pickup (Free)</span>
+                          <span>Pickup (Free)</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* FULFILLMENT TYPE: HOME DELIVERY */}
+                    {/* HOME DELIVERY */}
                     {fulfillmentType === 'delivery' && (
                       <div className="space-y-3.5">
-                        {/* GPS Auto-Detect Button */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 bg-blue-50/70 p-3 rounded-xl border border-blue-200/80">
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-lg border border-zinc-200">
                           <div className="flex items-center gap-2">
-                            <Navigation className="w-4 h-4 text-blue-600 shrink-0" />
+                            <Navigation className="w-4 h-4 text-black shrink-0" />
                             <div>
-                              <div className="text-xs font-bold text-blue-900">
-                                Auto-Detect My Current Location
+                              <div className="text-xs font-bold text-black">
+                                Auto-detect location
                               </div>
-                              <p className="text-[11px] text-blue-700">
-                                Use device GPS to pinpoint your street address & calculate delivery
+                              <p className="text-[11px] text-zinc-500">
+                                Use GPS to fill your street address and zone
                               </p>
                             </div>
                           </div>
@@ -1467,39 +1413,38 @@ export default function App() {
                             type="button"
                             onClick={handleDetectLocation}
                             disabled={isDetectingGps}
-                            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:scale-98 text-white text-xs font-semibold shadow-xs transition flex items-center gap-1.5 disabled:opacity-60"
+                            className="px-3 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                           >
                             {isDetectingGps ? (
                               <>
                                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                                <span>Detecting GPS...</span>
+                                <span>Detecting...</span>
                               </>
                             ) : (
                               <>
                                 <Navigation className="w-3.5 h-3.5" />
-                                <span>Detect Location</span>
+                                <span>Detect</span>
                               </>
                             )}
                           </button>
                         </div>
 
                         {gpsStatusMsg && (
-                          <div className="text-xs px-3 py-2 rounded-lg bg-white border border-blue-100 text-blue-800 font-medium flex items-center gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <div className="text-xs px-3 py-2 rounded-lg bg-white border border-zinc-200 text-zinc-800 font-medium flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-black shrink-0" />
                             <span>{gpsStatusMsg}</span>
                           </div>
                         )}
 
-                        {/* Delivery Zone Selector */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Delivery Area / Zone:
+                            <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                              Delivery Zone
                             </label>
                             <select
                               value={selectedZoneId}
                               onChange={(e) => setSelectedZoneId(e.target.value)}
-                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 bg-white font-medium focus:ring-1 focus:ring-black focus:border-black focus:outline-none"
                             >
                               {DELIVERY_ZONES.map((zone) => (
                                 <option key={zone.id} value={zone.id}>
@@ -1510,57 +1455,56 @@ export default function App() {
                           </div>
 
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Estimated Delivery Time & Fee:
+                            <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                              Estimated Time & Fee
                             </label>
-                            <div className="flex items-center justify-between p-2 rounded-xl bg-white border border-slate-200 text-xs">
-                              <span className="flex items-center gap-1 text-slate-600 font-medium">
-                                <Clock className="w-3.5 h-3.5 text-blue-600" />
+                            <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-zinc-200 text-xs">
+                              <span className="flex items-center gap-1.5 text-zinc-600 font-medium">
+                                <Clock className="w-3.5 h-3.5 text-black" />
                                 {currentZone.estimatedMinutes}
                               </span>
-                              <span className="font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded-md">
+                              <span className="font-bold text-black">
                                 {formatNaira(currentZone.fee)}
                               </span>
                             </div>
                           </div>
                         </div>
 
-                        {/* Address & Landmark Inputs */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Street Address / House No. <span className="text-red-500">*</span>
+                            <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                              Street Address / House No. *
                             </label>
                             <input
                               type="text"
                               value={streetAddress}
                               onChange={(e) => setStreetAddress(e.target.value)}
-                              placeholder="e.g. Plot 15, Akinyele Secretariat Road, Moniya, Ibadan"
-                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                              placeholder="e.g. Plot 15, Akinyele Secretariat Road, Moniya"
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 bg-white focus:ring-1 focus:ring-black focus:border-black focus:outline-none"
                             />
                           </div>
 
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Closest Landmark / Building (Optional):
+                            <label className="block text-xs font-semibold text-zinc-700 mb-1">
+                              Landmark (Optional)
                             </label>
                             <input
                               type="text"
                               value={landmark}
                               onChange={(e) => setLandmark(e.target.value)}
-                              placeholder="e.g. Near Moniya Train Station, beside Central Mosque"
-                              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                              placeholder="e.g. Near Moniya Train Station"
+                              className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 bg-white focus:ring-1 focus:ring-black focus:border-black focus:outline-none"
                             />
                           </div>
                         </div>
                       </div>
                     )}
 
-                    {/* FULFILLMENT TYPE: STORE PICKUP */}
+                    {/* STORE PICKUP */}
                     {fulfillmentType === 'pickup' && (
                       <div className="space-y-3">
-                        <label className="block text-xs font-semibold text-slate-700">
-                          Choose Supermarket Pickup Branch:
+                        <label className="block text-xs font-semibold text-zinc-700">
+                          Choose Pickup Hub
                         </label>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                           {STORE_BRANCHES.map((branch) => {
@@ -1570,26 +1514,26 @@ export default function App() {
                                 key={branch.id}
                                 type="button"
                                 onClick={() => setSelectedBranchId(branch.id)}
-                                className={`p-3 rounded-xl border text-left transition flex flex-col justify-between ${
+                                className={`p-3 rounded-lg border text-left transition flex flex-col justify-between cursor-pointer ${
                                   isSelected
-                                    ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                                    : 'border-slate-200 bg-white hover:border-slate-300'
+                                    ? 'border-black bg-white ring-1 ring-black'
+                                    : 'border-zinc-200 bg-white hover:border-zinc-400'
                                 }`}
                               >
                                 <div>
                                   <div className="flex items-center justify-between">
-                                    <span className="font-bold text-xs text-slate-900">
+                                    <span className="font-bold text-xs text-black">
                                       {branch.name}
                                     </span>
                                     {isSelected && (
-                                      <Check className="w-4 h-4 text-blue-600 shrink-0" />
+                                      <Check className="w-4 h-4 text-black shrink-0" />
                                     )}
                                   </div>
-                                  <p className="text-[11px] text-slate-500 mt-1">{branch.address}</p>
+                                  <p className="text-[11px] text-zinc-500 mt-1">{branch.address}</p>
                                 </div>
-                                <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+                                <div className="mt-2 pt-2 border-t border-zinc-100 flex items-center justify-between text-[10px] text-zinc-400">
                                   <span>{branch.operatingHours}</span>
-                                  <span className="font-semibold text-emerald-600">FREE PICKUP</span>
+                                  <span className="font-semibold text-black">FREE</span>
                                 </div>
                               </button>
                             );
@@ -1599,167 +1543,155 @@ export default function App() {
                     )}
 
                     {/* Customer Contact */}
-                    <div className="border-t border-slate-200 pt-3">
-                      <span className="text-xs font-semibold text-slate-700 block mb-2">
-                        Customer Contact & Instructions:
+                    <div className="border-t border-zinc-200 pt-3">
+                      <span className="text-xs font-semibold text-zinc-700 block mb-2">
+                        Contact & Delivery Note
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <div className="relative">
-                            <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                            <input
-                              type="text"
-                              value={customerName}
-                              onChange={(e) => setCustomerName(e.target.value)}
-                              placeholder="Your full name"
-                              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            />
-                          </div>
+                        <div className="relative">
+                          <User className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
+                          <input
+                            type="text"
+                            value={customerName}
+                            onChange={(e) => setCustomerName(e.target.value)}
+                            placeholder="Your full name"
+                            className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-zinc-300 bg-white focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                          />
                         </div>
 
-                        <div>
-                          <div className="relative">
-                            <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                            <input
-                              type="tel"
-                              value={customerPhone}
-                              onChange={(e) => setCustomerPhone(e.target.value)}
-                              placeholder="Phone / WhatsApp (e.g. 0803 123 4567)"
-                              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            />
-                          </div>
+                        <div className="relative">
+                          <Phone className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
+                          <input
+                            type="tel"
+                            value={customerPhone}
+                            onChange={(e) => setCustomerPhone(e.target.value)}
+                            placeholder="Phone / WhatsApp (e.g. 0803 123 4567)"
+                            className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-zinc-300 bg-white focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
+                          />
                         </div>
                       </div>
 
-                      {/* Delivery / Special Handling Instructions */}
                       <div className="mt-3">
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Delivery Instructions / Gate Security Note (Optional):
-                        </label>
                         <input
                           type="text"
                           value={deliveryInstructions}
                           onChange={(e) => setDeliveryInstructions(e.target.value)}
-                          placeholder="e.g. Call my number when at the estate gate, separate food & household items"
-                          className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          placeholder="Optional note (e.g. Call at the gate, separate food items)"
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-zinc-300 bg-white focus:outline-none focus:ring-1 focus:ring-black focus:border-black"
                         />
                       </div>
                     </div>
 
                     {/* PAYMENT METHOD SELECTION */}
-                    <div className="border-t border-slate-200 pt-3 space-y-2">
-                      <span className="text-xs font-semibold text-slate-700 block">
-                        Select Payment Method:
+                    <div className="border-t border-zinc-200 pt-3 space-y-2">
+                      <span className="text-xs font-semibold text-zinc-700 block">
+                        Payment Method
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <button
                           type="button"
                           onClick={() => setPaymentMethod('pay_on_delivery')}
-                          className={`p-3 rounded-xl border text-left transition flex flex-col justify-between ${
+                          className={`p-3 rounded-lg border text-left transition flex flex-col justify-between cursor-pointer ${
                             paymentMethod === 'pay_on_delivery'
-                              ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                              ? 'border-black bg-white ring-1 ring-black'
+                              : 'border-zinc-200 bg-white hover:border-zinc-400'
                           }`}
                         >
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-900">Cash on Delivery</span>
+                            <span className="text-xs font-bold text-black">Cash on Delivery</span>
                             {paymentMethod === 'pay_on_delivery' && (
-                              <Check className="w-3.5 h-3.5 text-blue-600" />
+                              <Check className="w-3.5 h-3.5 text-black" />
                             )}
                           </div>
-                          <span className="text-[11px] text-slate-500 mt-1">
-                            Pay physical cash to dispatch rider upon arrival
+                          <span className="text-[11px] text-zinc-500 mt-1">
+                            Pay rider on arrival
                           </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => setPaymentMethod('bank_transfer')}
-                          className={`p-3 rounded-xl border text-left transition flex flex-col justify-between ${
+                          className={`p-3 rounded-lg border text-left transition flex flex-col justify-between cursor-pointer ${
                             paymentMethod === 'bank_transfer'
-                              ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                              ? 'border-black bg-white ring-1 ring-black'
+                              : 'border-zinc-200 bg-white hover:border-zinc-400'
                           }`}
                         >
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-900">Instant Bank Transfer</span>
+                            <span className="text-xs font-bold text-black">Bank Transfer</span>
                             {paymentMethod === 'bank_transfer' && (
-                              <Check className="w-3.5 h-3.5 text-blue-600" />
+                              <Check className="w-3.5 h-3.5 text-black" />
                             )}
                           </div>
-                          <span className="text-[11px] text-slate-500 mt-1">
-                            OPay / GTBank (Instant payment confirmation)
+                          <span className="text-[11px] text-zinc-500 mt-1">
+                            OPay or GTBank
                           </span>
                         </button>
 
                         <button
                           type="button"
                           onClick={() => setPaymentMethod('card_pos')}
-                          className={`p-3 rounded-xl border text-left transition flex flex-col justify-between ${
+                          className={`p-3 rounded-lg border text-left transition flex flex-col justify-between cursor-pointer ${
                             paymentMethod === 'card_pos'
-                              ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/20'
-                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                              ? 'border-black bg-white ring-1 ring-black'
+                              : 'border-zinc-200 bg-white hover:border-zinc-400'
                           }`}
                         >
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-slate-900">POS Card on Delivery</span>
+                            <span className="text-xs font-bold text-black">POS on Delivery</span>
                             {paymentMethod === 'card_pos' && (
-                              <Check className="w-3.5 h-3.5 text-blue-600" />
+                              <Check className="w-3.5 h-3.5 text-black" />
                             )}
                           </div>
-                          <span className="text-[11px] text-slate-500 mt-1">
-                            Rider brings handheld POS terminal to swipe debit card
+                          <span className="text-[11px] text-zinc-500 mt-1">
+                            Swipe card with rider
                           </span>
                         </button>
                       </div>
 
                       {paymentMethod === 'bank_transfer' && (
-                        <div className="mt-2 p-3 bg-white rounded-xl border border-blue-200 text-xs text-slate-700 space-y-2.5">
-                          <div className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                            <span className="font-bold text-blue-900">Verified Accounts:</span>
-                            <span className="text-[11px] text-slate-500 font-medium">QuickCart Nig Ltd</span>
+                        <div className="mt-2 p-3.5 bg-white rounded-lg border border-zinc-300 text-xs text-zinc-800 space-y-2.5">
+                          <div className="flex items-center justify-between border-b border-zinc-100 pb-1.5">
+                            <span className="font-bold text-black">Transfer Accounts</span>
+                            <span className="text-[11px] text-zinc-500">QuickCart Nig Ltd</span>
                           </div>
 
-                          {/* OPay */}
                           <div className="flex items-center justify-between pt-0.5">
                             <div>
-                              <span className="font-bold text-emerald-700 text-[11px] block uppercase">OPay</span>
-                              <span className="font-mono font-bold text-sm text-slate-900">8155379789</span>
+                              <span className="font-bold text-zinc-500 text-[10px] block uppercase">OPay</span>
+                              <span className="font-mono font-bold text-sm text-black">8155379789</span>
                             </div>
                             <button
                               type="button"
                               onClick={() => {
                                 navigator.clipboard.writeText('8155379789');
-                                alert('OPay account 8155379789 copied to clipboard!');
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold flex items-center gap-1 transition"
+                              className="px-2.5 py-1 rounded-md border border-zinc-300 hover:bg-black hover:text-white text-black text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
                             >
                               <Copy className="w-3 h-3" />
-                              <span>Copy OPay</span>
+                              <span>Copy</span>
                             </button>
                           </div>
 
-                          {/* GTB */}
-                          <div className="flex items-center justify-between border-t border-slate-100 pt-1.5">
+                          <div className="flex items-center justify-between border-t border-zinc-100 pt-2">
                             <div>
-                              <span className="font-bold text-orange-600 text-[11px] block uppercase">Guaranty Trust Bank (GTB)</span>
-                              <span className="font-mono font-bold text-sm text-slate-900">0561627855</span>
+                              <span className="font-bold text-zinc-500 text-[10px] block uppercase">Guaranty Trust Bank (GTB)</span>
+                              <span className="font-mono font-bold text-sm text-black">0561627855</span>
                             </div>
                             <button
                               type="button"
                               onClick={() => {
                                 navigator.clipboard.writeText('0561627855');
-                                alert('GTB account 0561627855 copied to clipboard!');
                               }}
-                              className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-semibold flex items-center gap-1 transition"
+                              className="px-2.5 py-1 rounded-md border border-zinc-300 hover:bg-black hover:text-white text-black text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
                             >
                               <Copy className="w-3 h-3" />
-                              <span>Copy GTB</span>
+                              <span>Copy</span>
                             </button>
                           </div>
 
-                          <p className="text-[11px] text-slate-500 pt-0.5">
-                            Please use your Order Number (e.g. ORD-105) as payment narration/reference.
+                          <p className="text-[11px] text-zinc-500">
+                            Use your Order Number as payment reference.
                           </p>
                         </div>
                       )}
@@ -1767,45 +1699,45 @@ export default function App() {
                   </div>
 
                   {/* Detailed Billing Breakdown & Confirmation */}
-                  <div className="pt-3 border-t border-slate-200 space-y-3">
-                    <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 text-xs space-y-1.5">
-                      <div className="flex justify-between text-slate-600">
-                        <span>Groceries Subtotal ({cartItemCount} items):</span>
-                        <span className="font-semibold text-slate-900">{formatNaira(cartSubtotal)}</span>
+                  <div className="pt-3 border-t border-zinc-200 space-y-4">
+                    <div className="bg-zinc-50 rounded-xl p-4 border border-zinc-200 text-xs space-y-2">
+                      <div className="flex justify-between text-zinc-600">
+                        <span>Subtotal ({cartItemCount} items)</span>
+                        <span className="font-semibold text-black">{formatNaira(cartSubtotal)}</span>
                       </div>
-                      <div className="flex justify-between text-slate-600">
+                      <div className="flex justify-between text-zinc-600">
                         <span>
                           {fulfillmentType === 'delivery'
-                            ? `Delivery to ${currentZone.name}:`
-                            : `Store Pickup (${currentBranch.area}):`}
+                            ? `Delivery (${currentZone.name})`
+                            : `Pickup (${currentBranch.area})`}
                         </span>
-                        <span className="font-semibold text-slate-900">
+                        <span className="font-semibold text-black">
                           {deliveryFee > 0 ? formatNaira(deliveryFee) : 'FREE'}
                         </span>
                       </div>
-                      <div className="flex justify-between text-emerald-700">
-                        <span>Eco-Friendly Bagging & Packaging:</span>
-                        <span className="font-bold">FREE (₦0)</span>
+                      <div className="flex justify-between text-zinc-600">
+                        <span>Packaging</span>
+                        <span className="font-semibold text-black">FREE</span>
                       </div>
-                      <div className="border-t border-slate-200 pt-2 flex justify-between text-base font-black text-slate-900">
-                        <span>Grand Total:</span>
-                        <span className="text-blue-700 text-lg">{formatNaira(orderGrandTotal)}</span>
+                      <div className="border-t border-zinc-200 pt-2.5 flex justify-between text-base font-extrabold text-black">
+                        <span>Grand Total</span>
+                        <span className="text-lg">{formatNaira(orderGrandTotal)}</span>
                       </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
-                      <div className="flex items-center gap-2 text-xs text-slate-500">
-                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>100% Genuine stock · Moniya Flagship Store dispatch</span>
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-xs text-zinc-500">
+                        <ShieldCheck className="w-4 h-4 text-black shrink-0" />
+                        <span>Verified market stalls · Moniya dispatch</span>
                       </div>
 
                       <button
                         type="button"
                         onClick={handleConfirmOrder}
-                        className="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-bold text-sm shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-2"
+                        className="w-full sm:w-auto px-6 py-3 rounded-lg bg-black hover:bg-zinc-800 active:scale-[0.98] text-white font-bold text-sm transition flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        <CheckCircle2 className="w-5 h-5" />
-                        <span>Confirm & Place Order ({formatNaira(orderGrandTotal)})</span>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>Place Order · {formatNaira(orderGrandTotal)}</span>
                       </button>
                     </div>
                   </div>
@@ -1813,56 +1745,56 @@ export default function App() {
               )}
             </div>
 
-            {/* Informational Customer Highlights */}
+            {/* Minimal Quick Reference Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => setIsUnitGuideOpen(true)}
-                className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-amber-400 hover:bg-amber-50/20 text-left transition space-y-1"
+                className="p-5 rounded-2xl border border-zinc-200 bg-white hover:border-black text-left transition space-y-1.5 cursor-pointer group"
               >
-                <div className="flex items-center gap-2 text-amber-700 font-bold text-xs">
+                <div className="flex items-center gap-2 text-black font-bold text-xs">
                   <Scale className="w-4 h-4" />
                   <span>Market Unit Guide</span>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Understand Congo (1.2kg), Derica (850g), Paint Rubber (4kg) and Egg Crates.
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                  Congo (1.2kg), Derica (850g), Paint Rubber (4kg) and egg crates.
                 </p>
-                <span className="text-[11px] text-amber-700 font-bold hover:underline inline-block pt-1">
-                  Read Conversion Table &rarr;
+                <span className="text-[11px] text-black font-semibold group-hover:underline inline-block pt-1">
+                  View Table &rarr;
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsDeliveryZonesOpen(true)}
-                className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/20 text-left transition space-y-1"
+                className="p-5 rounded-2xl border border-zinc-200 bg-white hover:border-black text-left transition space-y-1.5 cursor-pointer group"
               >
-                <div className="flex items-center gap-2 text-blue-700 font-bold text-xs">
+                <div className="flex items-center gap-2 text-black font-bold text-xs">
                   <Truck className="w-4 h-4" />
-                  <span>Delivery Zones & ETA</span>
+                  <span>Delivery Zones</span>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Flat-rate motorcycle dispatch across Moniya, Ojoo, Bodija, UI, Ring Road & Dugbe.
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                  Flat-rate dispatch across Moniya, Ojoo, Bodija, UI, Ring Road & Dugbe.
                 </p>
-                <span className="text-[11px] text-blue-700 font-bold hover:underline inline-block pt-1">
-                  View All 11 Zones &rarr;
+                <span className="text-[11px] text-black font-semibold group-hover:underline inline-block pt-1">
+                  View 11 Zones &rarr;
                 </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setIsStoreInfoOpen(true)}
-                className="p-4 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/20 text-left transition space-y-1"
+                className="p-5 rounded-2xl border border-zinc-200 bg-white hover:border-black text-left transition space-y-1.5 cursor-pointer group"
               >
-                <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs">
+                <div className="flex items-center gap-2 text-black font-bold text-xs">
                   <Store className="w-4 h-4" />
-                  <span>Store Hours & Accounts</span>
+                  <span>Hubs & Accounts</span>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  Moniya store hours (7:30 AM to 9:30 PM), customer hotline (+2348155379789), verified bank accounts.
+                <p className="text-[11px] text-zinc-500 leading-relaxed">
+                  Hours (7:30 AM–9:30 PM), hotline +2348155379789, OPay & GTBank.
                 </p>
-                <span className="text-[11px] text-emerald-700 font-bold hover:underline inline-block pt-1">
-                  Store Details & Bank Info &rarr;
+                <span className="text-[11px] text-black font-semibold group-hover:underline inline-block pt-1">
+                  View Details &rarr;
                 </span>
               </button>
             </div>
@@ -1872,32 +1804,32 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 2: STORE CATALOG */}
+        {/* TAB 2: STORE CATALOG & PRICE TRENDS */}
         {activeTab === 'catalog' && (
           <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-xl border border-zinc-200">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 tracking-tight">Supermarket Catalog</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Verified stock at Moniya Flagship Store with direct Nigerian retail prices
+                <h2 className="text-lg font-bold text-black tracking-tight">Catalog & Live Stock</h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Open-market prices from verified sellers in Moniya, Bodija & Ojoo markets
                 </p>
               </div>
 
               {/* Search */}
               <div className="relative min-w-[260px]">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
                   value={catalogSearch}
                   onChange={(e) => setCatalogSearch(e.target.value)}
-                  placeholder="Search rice, indomie, oil, congo..."
-                  className="w-full pl-9 pr-8 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-slate-50"
+                  placeholder="Search item or trader..."
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-zinc-300 focus:outline-none focus:ring-2 focus:ring-black bg-white text-black placeholder:text-zinc-400"
                 />
                 {catalogSearch && (
                   <button
                     type="button"
                     onClick={() => setCatalogSearch('')}
-                    className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700"
+                    className="absolute right-2.5 top-2.5 text-zinc-400 hover:text-black"
                     title="Clear search"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1906,16 +1838,23 @@ export default function App() {
               </div>
             </div>
 
-            {/* Category Segmented Controls */}
-            <div className="flex gap-1.5 overflow-x-auto pb-1 text-xs p-1 bg-slate-100 rounded-xl">
+            {/* Price Trends Filter Bar */}
+            <PriceTrendsFilterBar
+              activeTrendFilter={selectedTrendFilter}
+              onSelectTrendFilter={setSelectedTrendFilter}
+              items={CATALOG}
+            />
+
+            {/* Category Controls */}
+            <div className="flex gap-1.5 overflow-x-auto pb-1 text-xs p-1 bg-zinc-100 rounded-lg border border-zinc-200">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap transition ${
+                  className={`px-3 py-1.5 rounded-md font-semibold whitespace-nowrap transition cursor-pointer ${
                     selectedCategory === cat
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                      ? 'bg-black text-white'
+                      : 'text-zinc-600 hover:text-black hover:bg-zinc-200/70'
                   }`}
                 >
                   {cat}
@@ -1925,91 +1864,175 @@ export default function App() {
 
             {/* Catalog Grid */}
             {filteredCatalog.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3">
-                <Search className="w-10 h-10 mx-auto text-slate-300" />
-                <div className="font-bold text-sm text-slate-800">No supermarket items found</div>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  We couldn&apos;t find any grocery item matching &ldquo;{catalogSearch}&rdquo;. Try searching for general terms like rice, milk, beans, or bread.
+              <div className="bg-white rounded-xl border border-zinc-200 p-8 text-center space-y-3">
+                <Search className="w-8 h-8 mx-auto text-zinc-300" />
+                <div className="font-bold text-sm text-black">No marketplace items found</div>
+                <p className="text-xs text-zinc-500 max-w-sm mx-auto">
+                  No item matched &ldquo;{catalogSearch}&rdquo; with the selected filters.
                 </p>
                 <button
                   type="button"
                   onClick={() => {
                     setCatalogSearch('');
                     setSelectedCategory('All');
+                    setSelectedTrendFilter('all');
                   }}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition"
+                  className="px-4 py-2 rounded-lg bg-black hover:bg-zinc-800 text-white font-semibold text-xs transition cursor-pointer"
                 >
-                  Reset Catalog Filters
+                  Reset Filters
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {filteredCatalog.map((item) => {
                   const inCartQty = cart[item.id] || 0;
+                  const isOutOfStock = (item.stockCount ?? 0) <= 0;
+                  const isLowStock = !isOutOfStock && (item.stockCount ?? 0) <= 5;
+                  const isMaxInCart = inCartQty >= (item.stockCount ?? 999);
+
                   return (
                     <div
                       key={item.id}
-                      className="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs flex flex-col justify-between hover:border-blue-400 hover:shadow-sm transition"
+                      className={`rounded-xl border p-4 flex flex-col justify-between transition-all duration-200 ${
+                        isOutOfStock
+                          ? 'bg-zinc-50 border-zinc-200 opacity-70'
+                          : 'bg-white border-zinc-200 hover:border-black hover:-translate-y-0.5'
+                      }`}
                     >
-                      <div className="space-y-1.5">
-                        {/* Clean Unboxed Metadata per Frontend Design Skill */}
-                        <div className="flex items-center justify-between text-[11px] text-slate-500">
-                          <span className="font-medium text-blue-700">{item.category}</span>
-                          <span className="text-slate-300">·</span>
-                          <span className="text-emerald-700 font-medium">
-                            In Stock ({item.stockCount || 25})
-                          </span>
+                      <div className="space-y-2.5">
+                        {/* Category & Stock Status */}
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-zinc-500 uppercase tracking-wider">{item.category}</span>
+
+                          {isOutOfStock ? (
+                            <span className="font-bold text-zinc-500 bg-zinc-200/70 px-2 py-0.5 rounded">
+                              Out of Stock
+                            </span>
+                          ) : isLowStock ? (
+                            <span className="font-bold text-white bg-black px-2 py-0.5 rounded">
+                              {item.stockCount} left
+                            </span>
+                          ) : (
+                            <span className="font-medium text-zinc-700 bg-zinc-100 border border-zinc-200 px-2 py-0.5 rounded">
+                              {item.stockCount} in stock
+                            </span>
+                          )}
                         </div>
 
-                        <h3 className="font-bold text-sm text-slate-900 leading-snug">{item.name}</h3>
+                        {/* Title and Trend Badge */}
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className={`font-bold text-sm leading-snug ${isOutOfStock ? 'text-zinc-500 line-through' : 'text-black'}`}>
+                              {item.name}
+                            </h3>
+                            {item.priceTrend && (
+                              <PriceTrendBadge
+                                trend={item.priceTrend}
+                                compact={true}
+                                onClick={() => setInspectedTrendItem(item)}
+                              />
+                            )}
+                          </div>
+
+                          {/* Seller Marketplace Info */}
+                          {item.sellerName && (
+                            <div className="text-[11px] text-zinc-500 flex items-center gap-1">
+                              <Store className="w-3 h-3 text-zinc-400 shrink-0" />
+                              <span className="font-medium text-zinc-800">{item.sellerName}</span>
+                              <span className="text-zinc-300">·</span>
+                              <span className="text-zinc-500">{item.sellerLocation}</span>
+                            </div>
+                          )}
+                        </div>
 
                         {item.marketEquivalents && (
-                          <div className="text-[11px] text-amber-800 font-medium bg-amber-50/70 px-2 py-0.5 rounded-md inline-block">
-                            ⚖️ {item.marketEquivalents}
+                          <div className="text-[11px] text-zinc-700 font-medium bg-zinc-50 border border-zinc-200 px-2 py-0.5 rounded inline-block">
+                            {item.marketEquivalents}
                           </div>
                         )}
 
-                        <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                        {/* Price Trend comparison */}
+                        {item.priceTrend && (
+                          <button
+                            type="button"
+                            onClick={() => setInspectedTrendItem(item)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 transition cursor-pointer"
+                            title="View price comparison"
+                          >
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="text-zinc-500">
+                                Last mo: <span className="font-semibold text-black">{formatNaira(item.previousMonthPrice || item.price)}</span>
+                              </span>
+                              <span className="text-black font-semibold text-[10px]">Compare &rarr;</span>
+                            </div>
+                          </button>
+                        )}
+
+                        <div className="text-[11px] text-zinc-500 flex items-center gap-1.5">
                           <span>Unit: {item.unit}</span>
                           {item.popular && (
                             <>
-                              <span className="text-slate-300">·</span>
-                              <span className="text-amber-700 font-medium">Top Choice</span>
+                              <span className="text-zinc-300">·</span>
+                              <span className="text-black font-semibold">Popular</span>
                             </>
                           )}
                         </div>
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                        <div className="font-black text-sm text-slate-900">
-                          {formatNaira(item.price)}
+                      {/* Price & Action */}
+                      <div className="mt-4 pt-3 border-t border-zinc-100 flex items-center justify-between">
+                        <div>
+                          <div className={`font-black text-sm ${isOutOfStock ? 'text-zinc-400' : 'text-black'}`}>
+                            {formatNaira(item.price)}
+                          </div>
+                          {item.priceTrend?.direction === 'down' && !isOutOfStock && (
+                            <div className="text-[10px] text-zinc-600 font-semibold">
+                              Save {formatNaira(Math.abs(item.priceTrend.difference))}
+                            </div>
+                          )}
                         </div>
 
-                        {inCartQty > 0 ? (
-                          <div className="flex items-center gap-1.5 bg-blue-50 rounded-lg p-1">
+                        {isOutOfStock ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-400 text-xs font-semibold cursor-not-allowed border border-zinc-200"
+                          >
+                            Sold Out
+                          </button>
+                        ) : inCartQty > 0 ? (
+                          <div className="flex items-center gap-1.5 bg-zinc-100 border border-zinc-300 rounded-lg p-1">
                             <button
+                              type="button"
                               onClick={() => updateQty(item.id, -1)}
-                              className="w-6 h-6 rounded bg-white text-slate-700 hover:bg-slate-100 flex items-center justify-center text-xs font-bold shadow-xs transition"
+                              className="w-6 h-6 rounded bg-white text-black hover:bg-zinc-200 flex items-center justify-center text-xs font-bold border border-zinc-200 transition cursor-pointer"
                               title="Decrease"
                             >
                               <Minus className="w-3 h-3" />
                             </button>
-                            <span className="text-xs font-bold text-blue-800 px-1">{inCartQty}</span>
+                            <span className="text-xs font-bold text-black px-1">{inCartQty}</span>
                             <button
+                              type="button"
                               onClick={() => updateQty(item.id, 1)}
-                              className="w-6 h-6 rounded bg-blue-600 text-white hover:bg-blue-700 flex items-center justify-center text-xs font-bold shadow-xs transition"
-                              title="Increase"
+                              disabled={isMaxInCart}
+                              className={`w-6 h-6 rounded flex items-center justify-center text-xs font-bold transition ${
+                                isMaxInCart
+                                  ? 'bg-zinc-200 text-zinc-400 cursor-not-allowed'
+                                  : 'bg-black text-white hover:bg-zinc-800 cursor-pointer'
+                              }`}
+                              title={isMaxInCart ? `Max available stock reached (${item.stockCount})` : 'Increase'}
                             >
                               <Plus className="w-3 h-3" />
                             </button>
                           </div>
                         ) : (
                           <button
+                            type="button"
                             onClick={() => updateQty(item.id, 1)}
-                            className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 hover:text-white text-blue-700 text-xs font-semibold transition flex items-center gap-1"
+                            className="px-3.5 py-1.5 rounded-lg bg-black hover:bg-zinc-800 text-white text-xs font-semibold active:scale-95 transition flex items-center gap-1 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Add to Bill</span>
+                            <span>Add</span>
                           </button>
                         )}
                       </div>
@@ -2025,13 +2048,13 @@ export default function App() {
         {activeTab === 'admin' && (
           <div className="space-y-6">
             {!isAdminLoggedIn ? (
-              <div className="max-w-md mx-auto bg-white rounded-2xl border border-slate-200 p-6 shadow-sm text-center">
-                <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 mx-auto flex items-center justify-center mb-3">
-                  <Lock className="w-6 h-6" />
+              <div className="max-w-md mx-auto bg-white rounded-xl border border-zinc-200 p-6 text-center">
+                <div className="w-12 h-12 rounded-full bg-zinc-100 border border-zinc-200 text-black mx-auto flex items-center justify-center mb-3">
+                  <Lock className="w-5 h-5" />
                 </div>
-                <h2 className="text-lg font-bold text-slate-900">Supermarket Owner Login</h2>
-                <p className="text-xs text-slate-500 mt-1 mb-4">
-                  Enter manager passcode to view incoming customer orders & manage order progress timeline.
+                <h2 className="text-lg font-bold text-black">Dispatch Login</h2>
+                <p className="text-xs text-zinc-500 mt-1 mb-4">
+                  Enter dispatcher passcode to manage incoming orders across partner stalls.
                 </p>
 
                 <form
@@ -2050,96 +2073,87 @@ export default function App() {
                     type="password"
                     value={adminPassword}
                     onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="Enter password (admin123)"
-                    className="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Enter passcode (admin123)"
+                    className="w-full px-3 py-2.5 text-sm rounded-lg border border-zinc-300 focus:outline-none focus:ring-2 focus:ring-black text-black"
                   />
 
                   {adminLoginError && (
-                    <div className="text-xs text-red-600 font-medium">{adminLoginError}</div>
+                    <div className="text-xs text-black font-semibold">{adminLoginError}</div>
                   )}
 
                   <button
                     type="submit"
-                    className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-xs transition"
+                    className="w-full py-2.5 rounded-lg bg-black hover:bg-zinc-800 text-white font-semibold text-sm transition cursor-pointer"
                   >
-                    Unlock Admin Dashboard
+                    Unlock Dashboard
                   </button>
 
-                  <p className="text-[11px] text-slate-400">Default demo password: admin123</p>
+                  <p className="text-[11px] text-zinc-400">Demo passcode: admin123</p>
                 </form>
               </div>
             ) : (
               <div className="space-y-6">
-                {/* Admin Header Stats */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+                {/* Admin Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-zinc-200">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-lg font-bold text-slate-900">Store Order Operations</h2>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
-                        Authenticated
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      Live order tracking: Received &rarr; Packing &rarr; Ready &rarr; Delivered
+                    <h2 className="text-lg font-bold text-black">Order Operations</h2>
+                    <p className="text-xs text-zinc-500">
+                      Received &rarr; Packing &rarr; Ready &rarr; Delivered
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        setIsAdminLoggedIn(false);
-                        setAdminPassword('');
-                      }}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-medium"
-                    >
-                      Log out
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => {
+                      setIsAdminLoggedIn(false);
+                      setAdminPassword('');
+                    }}
+                    className="px-3 py-1.5 rounded-lg border border-zinc-300 text-black hover:bg-zinc-100 text-xs font-semibold cursor-pointer"
+                  >
+                    Log out
+                  </button>
                 </div>
 
                 {/* Metrics Cards */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-medium text-slate-500">Total Orders</span>
-                    <div className="text-2xl font-black text-slate-900 mt-1">{orders.length}</div>
+                  <div className="bg-white p-4 rounded-xl border border-zinc-200">
+                    <span className="text-xs font-medium text-zinc-500">Total Orders</span>
+                    <div className="text-2xl font-black text-black mt-1">{orders.length}</div>
                   </div>
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-medium text-slate-500">Total Revenue</span>
-                    <div className="text-2xl font-black text-emerald-700 mt-1">
+                  <div className="bg-white p-4 rounded-xl border border-zinc-200">
+                    <span className="text-xs font-medium text-zinc-500">Total Volume</span>
+                    <div className="text-2xl font-black text-black mt-1">
                       {formatNaira(orders.reduce((acc, o) => acc + o.total, 0))}
                     </div>
                   </div>
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-medium text-slate-500">Active / In Progress</span>
-                    <div className="text-2xl font-black text-amber-600 mt-1">
+                  <div className="bg-white p-4 rounded-xl border border-zinc-200">
+                    <span className="text-xs font-medium text-zinc-500">In Progress</span>
+                    <div className="text-2xl font-black text-black mt-1">
                       {orders.filter((o) => o.status !== 'Delivered').length}
                     </div>
                   </div>
-                  <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-                    <span className="text-xs font-medium text-slate-500">Completed (Delivered)</span>
-                    <div className="text-2xl font-black text-emerald-600 mt-1">
+                  <div className="bg-white p-4 rounded-xl border border-zinc-200">
+                    <span className="text-xs font-medium text-zinc-500">Delivered</span>
+                    <div className="text-2xl font-black text-black mt-1">
                       {orders.filter((o) => o.status === 'Delivered').length}
                     </div>
                   </div>
                 </div>
 
-                {/* Orders List Container */}
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-                  {/* Status Pipeline Filter Tabs */}
-                  <div className="p-4 border-b border-slate-100 bg-slate-50/60 space-y-3">
+                {/* Orders List */}
+                <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
+                  <div className="p-4 border-b border-zinc-200 bg-zinc-50 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <Filter className="w-4 h-4 text-slate-500" />
-                        <h3 className="font-bold text-sm text-slate-800">
-                          Order Progress Pipeline ({filteredOrders.length})
+                        <Filter className="w-4 h-4 text-zinc-500" />
+                        <h3 className="font-bold text-sm text-black">
+                          Pipeline ({filteredOrders.length})
                         </h3>
                       </div>
-                      <span className="text-xs text-slate-400">
-                        Click on any timeline step to advance status
+                      <span className="text-xs text-zinc-500">
+                        Click a timeline step to update status
                       </span>
                     </div>
 
-                    {/* Filter Pills with Counts */}
                     <div className="flex gap-1.5 overflow-x-auto pb-1 text-xs">
                       {(['All', 'Received', 'Packing', 'Ready for Pickup', 'Delivered'] as const).map(
                         (st) => {
@@ -2150,18 +2164,18 @@ export default function App() {
                               key={st}
                               type="button"
                               onClick={() => setAdminStatusFilter(st)}
-                              className={`px-3 py-1.5 rounded-xl font-bold transition flex items-center gap-1.5 whitespace-nowrap ${
+                              className={`px-3 py-1.5 rounded-lg font-semibold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                                 isSelected
-                                  ? 'bg-slate-900 text-white shadow-xs'
-                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                                  ? 'bg-black text-white'
+                                  : 'bg-white border border-zinc-200 text-zinc-700 hover:border-black'
                               }`}
                             >
                               <span>{st === 'Ready for Pickup' ? 'Ready' : st}</span>
                               <span
-                                className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                                className={`px-1.5 rounded text-[10px] ${
                                   isSelected
                                     ? 'bg-white/20 text-white'
-                                    : 'bg-slate-100 text-slate-700'
+                                    : 'bg-zinc-100 text-zinc-700'
                                 }`}
                               >
                                 {count}
@@ -2173,70 +2187,58 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Order Cards */}
                   {filteredOrders.length === 0 ? (
-                    <div className="p-8 text-center text-slate-400 text-sm">
-                      No orders found in the &ldquo;{adminStatusFilter}&rdquo; status.
+                    <div className="p-8 text-center text-zinc-400 text-sm">
+                      No orders in &ldquo;{adminStatusFilter}&rdquo;.
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100">
+                    <div className="divide-y divide-zinc-200">
                       {filteredOrders.map((order) => (
-                        <div key={order.id} className="p-5 hover:bg-slate-50/40 transition space-y-4">
-                          {/* Order Top Bar */}
+                        <div key={order.id} className="p-5 hover:bg-zinc-50/60 transition space-y-4">
                           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                             <div>
-                              <div className="flex items-center gap-2.5">
-                                <span className="font-extrabold text-base text-slate-900 tracking-tight">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-extrabold text-base text-black tracking-tight">
                                   Order #{order.orderNumber}
                                 </span>
                                 <OrderStatusPill
                                   status={order.status}
                                   orderType={order.location?.type || 'delivery'}
                                 />
-                                <span
-                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    order.sourceType === 'photo'
-                                      ? 'bg-purple-100 text-purple-800 border border-purple-200'
-                                      : 'bg-blue-100 text-blue-800'
-                                  }`}
-                                >
-                                  {order.sourceType === 'photo' ? '📷 Photo' : '✍️ Text'}
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200">
+                                  {order.sourceType === 'photo' ? 'Photo' : 'Text'}
                                 </span>
-                                <span className="text-xs text-slate-400">· {order.createdAt}</span>
+                                <span className="text-xs text-zinc-400">· {order.createdAt}</span>
                               </div>
 
-                              <div className="text-xs text-slate-600 mt-1.5 flex flex-wrap items-center gap-2">
-                                <span className="font-semibold text-slate-900">
-                                  👤 {order.customerName}
-                                </span>
+                              <div className="text-xs text-zinc-600 mt-1.5 flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-black">{order.customerName}</span>
                                 {order.customerPhone && (
-                                  <span className="text-slate-500">📞 {order.customerPhone}</span>
+                                  <span className="text-zinc-500">· {order.customerPhone}</span>
                                 )}
                               </div>
 
-                              {/* Order Location Badge */}
-                              <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-700">
-                                <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <div className="mt-1 flex items-center gap-1.5 text-xs text-zinc-700">
+                                <MapPin className="w-3.5 h-3.5 text-black shrink-0" />
                                 <span className="font-medium">
                                   {order.location?.type === 'pickup'
-                                    ? `Store Pickup: ${order.location.branchName}`
+                                    ? `Pickup: ${order.location.branchName}`
                                     : `Delivery: ${order.location?.address} (${order.location?.area})`}
                                 </span>
                                 {order.location?.landmark && (
-                                  <span className="text-slate-500 text-[11px]">
-                                    · Landmark: {order.location.landmark}
+                                  <span className="text-zinc-500 text-[11px]">
+                                    · {order.location.landmark}
                                   </span>
                                 )}
                               </div>
                             </div>
 
-                            {/* Total and Status Selector */}
                             <div className="flex items-center gap-3 self-start sm:self-auto">
                               <div className="text-right">
-                                <span className="text-[10px] text-slate-400 block uppercase font-bold">
-                                  Order Total
+                                <span className="text-[10px] text-zinc-400 block uppercase font-bold">
+                                  Total
                                 </span>
-                                <span className="text-lg font-black text-blue-700">
+                                <span className="text-lg font-black text-black">
                                   {formatNaira(order.total)}
                                 </span>
                               </div>
@@ -2244,7 +2246,7 @@ export default function App() {
                               <select
                                 value={order.status}
                                 onChange={(e) => updateOrderStatus(order.id, e.target.value as OrderStatus)}
-                                className="text-xs border border-slate-300 font-semibold rounded-xl px-2.5 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
+                                className="text-xs border border-zinc-300 font-semibold rounded-lg px-2.5 py-2 bg-white text-black focus:outline-none focus:ring-2 focus:ring-black"
                               >
                                 <option value="Received">Received</option>
                                 <option value="Packing">Packing</option>
@@ -2254,37 +2256,35 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* VISUAL ORDER TIMELINE COMPONENT */}
                           <OrderTimeline
                             status={order.status}
                             orderType={order.location?.type || 'delivery'}
                             onStatusChange={(newStatus) => updateOrderStatus(order.id, newStatus)}
                           />
 
-                          {/* Items Breakdown Accordion */}
-                          <div className="bg-slate-50 rounded-xl p-3 text-xs space-y-1.5 border border-slate-100">
-                            <div className="flex items-center justify-between font-semibold text-slate-600 text-[11px]">
-                              <span>Items Ordered ({order.items.reduce((a, b) => a + b.quantity, 0)}):</span>
-                              <span className="text-slate-500">
+                          <div className="bg-zinc-50 rounded-lg p-3 text-xs space-y-1.5 border border-zinc-200">
+                            <div className="flex items-center justify-between font-semibold text-zinc-600 text-[11px]">
+                              <span>Items ({order.items.reduce((a, b) => a + b.quantity, 0)}):</span>
+                              <span className="text-zinc-500">
                                 Subtotal: {formatNaira(order.subtotal)} · Delivery:{' '}
                                 {order.deliveryFee > 0 ? formatNaira(order.deliveryFee) : 'FREE'}
                               </span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
                               {order.items.map((it, idx) => (
-                                <div key={idx} className="flex justify-between text-slate-700">
+                                <div key={idx} className="flex justify-between text-zinc-700">
                                   <span>
                                     {it.quantity}x {it.name}
                                   </span>
-                                  <span className="font-medium text-slate-900">{formatNaira(it.total)}</span>
+                                  <span className="font-semibold text-black">{formatNaira(it.total)}</span>
                                 </div>
                               ))}
                             </div>
                           </div>
 
                           {order.transcription && (
-                            <div className="text-[11px] text-slate-500 italic">
-                              Scanned transcription: &ldquo;{order.transcription}&rdquo;
+                            <div className="text-[11px] text-zinc-500 italic">
+                              Transcription: &ldquo;{order.transcription}&rdquo;
                             </div>
                           )}
                         </div>
@@ -2301,22 +2301,21 @@ export default function App() {
 
       {/* CONFIRMED ORDER SUCCESS MODAL */}
       {confirmedOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-lg w-full p-6 border border-zinc-200 animate-in fade-in zoom-in-95 duration-200 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="text-center space-y-2">
-              <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 mx-auto flex items-center justify-center shadow-xs">
-                <CheckCircle2 className="w-8 h-8" />
+              <div className="w-12 h-12 rounded-full bg-black text-white mx-auto flex items-center justify-center">
+                <CheckCircle2 className="w-6 h-6" />
               </div>
-              <h3 className="text-xl font-black text-slate-900">
-                Order #{confirmedOrder.orderNumber} Confirmed! 🎉
+              <h3 className="text-xl font-black text-black">
+                Order #{confirmedOrder.orderNumber} Confirmed
               </h3>
-              <p className="text-xs text-slate-500">
-                The supermarket owner has received your grocery order and is preparing it.
+              <p className="text-xs text-zinc-500">
+                The dispatch team has received your list and is coordinating with partner stalls.
               </p>
             </div>
 
-            {/* Visual Timeline in Confirmation Modal */}
-            <div className="bg-slate-50 rounded-xl p-3 border border-slate-200">
+            <div className="bg-zinc-50 rounded-lg p-3 border border-zinc-200">
               <OrderTimeline
                 status={confirmedOrder.status}
                 orderType={confirmedOrder.location.type}
@@ -2328,9 +2327,9 @@ export default function App() {
               />
             </div>
 
-            {/* Receipt Card with Location Details */}
-            <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 text-xs space-y-2 font-mono">
-              <div className="flex justify-between border-b border-slate-200 pb-2">
+            {/* Receipt */}
+            <div className="bg-zinc-50 rounded-lg p-4 border border-zinc-200 text-xs space-y-2 font-mono text-zinc-800">
+              <div className="flex justify-between border-b border-zinc-200 pb-2">
                 <span className="font-bold">Customer:</span>
                 <span>{confirmedOrder.customerName}</span>
               </div>
@@ -2339,86 +2338,76 @@ export default function App() {
                 <span>{confirmedOrder.createdAt}</span>
               </div>
               <div className="flex justify-between">
-                <span className="font-bold">Payment Method:</span>
-                <span className="font-sans font-semibold text-slate-800">
+                <span className="font-bold">Payment:</span>
+                <span className="font-sans font-semibold text-black">
                   {getPaymentMethodLabel(confirmedOrder.paymentMethod)}
                 </span>
               </div>
 
-              {/* Bank Transfer Details if selected */}
               {confirmedOrder.paymentMethod === 'bank_transfer' && (
-                <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 font-sans text-xs text-blue-950 space-y-1.5">
-                  <div className="font-bold text-blue-900 border-b border-blue-200/60 pb-1">
-                    Verified Bank Transfer Details
+                <div className="p-2.5 rounded-lg bg-white border border-zinc-300 font-sans text-xs text-black space-y-1.5">
+                  <div className="font-bold border-b border-zinc-200 pb-1">
+                    Bank Transfer Details
                   </div>
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-emerald-700 uppercase">OPay: 8155379789</span>
+                    <span className="font-bold">OPay: 8155379789</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText('8155379789');
-                        alert('OPay account 8155379789 copied!');
-                      }}
-                      className="text-[11px] text-emerald-800 underline font-semibold"
+                      onClick={() => navigator.clipboard?.writeText('8155379789')}
+                      className="text-[11px] text-black underline font-semibold cursor-pointer"
                     >
-                      Copy OPay
+                      Copy
                     </button>
                   </div>
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-bold text-orange-700 uppercase">GTB: 0561627855</span>
+                    <span className="font-bold">GTB: 0561627855</span>
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText('0561627855');
-                        alert('GTB account 0561627855 copied!');
-                      }}
-                      className="text-[11px] text-orange-800 underline font-semibold"
+                      onClick={() => navigator.clipboard?.writeText('0561627855')}
+                      className="text-[11px] text-black underline font-semibold cursor-pointer"
                     >
-                      Copy GTB
+                      Copy
                     </button>
                   </div>
-                  <div className="text-[10px] text-slate-600">QuickCart Nig Ltd</div>
-                  <div className="text-[10px] text-blue-800 font-medium pt-0.5">
-                    Narration Ref: ORD-{confirmedOrder.orderNumber}
+                  <div className="text-[10px] text-zinc-600">QuickCart Nig Ltd</div>
+                  <div className="text-[10px] text-zinc-900 font-semibold pt-0.5">
+                    Ref: ORD-{confirmedOrder.orderNumber}
                   </div>
                 </div>
               )}
 
-              {/* Special Instructions if provided */}
               {confirmedOrder.deliveryInstructions && (
-                <div className="p-2 rounded bg-amber-50/70 border border-amber-200 font-sans text-[11px] text-amber-900">
-                  <strong>Instructions:</strong> {confirmedOrder.deliveryInstructions}
+                <div className="p-2 rounded bg-white border border-zinc-200 font-sans text-[11px] text-zinc-800">
+                  <strong>Note:</strong> {confirmedOrder.deliveryInstructions}
                 </div>
               )}
 
-              {/* Location details */}
-              <div className="border-t border-slate-200 pt-2 pb-2 border-b border-dashed space-y-1">
-                <div className="font-bold text-blue-900 font-sans">
-                  {confirmedOrder.location.type === 'pickup' ? '🏪 STORE PICKUP:' : '🛵 HOME DELIVERY:'}
+              <div className="border-t border-zinc-200 pt-2 pb-2 border-b border-dashed space-y-1">
+                <div className="font-bold text-black font-sans">
+                  {confirmedOrder.location.type === 'pickup' ? 'HUB PICKUP' : 'HOME DELIVERY'}
                 </div>
                 {confirmedOrder.location.type === 'pickup' ? (
                   <>
                     <div>Branch: {confirmedOrder.location.branchName}</div>
-                    <div className="text-[11px] text-slate-500">{confirmedOrder.location.address}</div>
+                    <div className="text-[11px] text-zinc-500">{confirmedOrder.location.address}</div>
                   </>
                 ) : (
                   <>
                     <div>Zone: {confirmedOrder.location.area}</div>
                     <div>Address: {confirmedOrder.location.address}</div>
                     {confirmedOrder.location.landmark && (
-                      <div className="text-[11px] text-slate-500">Landmark: {confirmedOrder.location.landmark}</div>
+                      <div className="text-[11px] text-zinc-500">Landmark: {confirmedOrder.location.landmark}</div>
                     )}
                     {confirmedOrder.location.latitude && confirmedOrder.location.longitude && (
-                      <div className="text-[11px] text-blue-600">
+                      <div className="text-[11px] text-zinc-600">
                         GPS: {confirmedOrder.location.latitude.toFixed(4)}, {confirmedOrder.location.longitude.toFixed(4)}
                       </div>
                     )}
                   </>
                 )}
-                <div className="text-slate-500">ETA: {confirmedOrder.location.estimatedTime}</div>
+                <div className="text-zinc-500">ETA: {confirmedOrder.location.estimatedTime}</div>
               </div>
 
-              {/* Items */}
               <div className="pt-1 space-y-1">
                 {confirmedOrder.items.map((i, idx) => (
                   <div key={idx} className="flex justify-between">
@@ -2430,49 +2419,67 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="border-t border-slate-200 pt-2 space-y-1">
-                <div className="flex justify-between text-slate-600">
+              <div className="border-t border-zinc-200 pt-2 space-y-1">
+                <div className="flex justify-between text-zinc-600">
                   <span>Subtotal:</span>
                   <span>{formatNaira(confirmedOrder.subtotal)}</span>
                 </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Delivery Fee:</span>
+                <div className="flex justify-between text-zinc-600">
+                  <span>Delivery:</span>
                   <span>{confirmedOrder.deliveryFee > 0 ? formatNaira(confirmedOrder.deliveryFee) : 'FREE'}</span>
                 </div>
-                <div className="flex justify-between text-emerald-700">
-                  <span>Bagging & Packaging:</span>
+                <div className="flex justify-between text-zinc-900">
+                  <span>Packaging:</span>
                   <span className="font-bold">FREE</span>
                 </div>
               </div>
 
-              <div className="border-t-2 border-slate-300 pt-2 flex justify-between font-bold text-sm text-slate-900">
+              <div className="border-t-2 border-black pt-2 flex justify-between font-bold text-sm text-black">
                 <span>TOTAL:</span>
                 <span>{formatNaira(confirmedOrder.total)}</span>
               </div>
             </div>
 
             {/* Quick Actions */}
-            <div className="space-y-2 pt-2">
+            <div className="space-y-2 pt-1">
               <a
                 href={`https://wa.me/2348083918979?text=${generateWhatsAppMessage(confirmedOrder)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2"
+                className="w-full py-2.5 rounded-lg bg-black hover:bg-zinc-800 text-white font-semibold text-xs transition flex items-center justify-center gap-2"
               >
                 <Share2 className="w-4 h-4" />
-                <span>Send Receipt to QuickCart on WhatsApp (+2348083918979)</span>
+                <span>Send Receipt on WhatsApp (+2348083918979)</span>
               </a>
+
+              <button
+                type="button"
+                onClick={() => setShowOrderTimetable(!showOrderTimetable)}
+                className="w-full py-2.5 rounded-lg border border-zinc-300 bg-white hover:bg-zinc-50 text-black font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Utensils className="w-4 h-4" />
+                <span>
+                  {showOrderTimetable ? 'Hide Food Timetable' : '7-Day Food Timetable'}
+                </span>
+              </button>
+
+              {showOrderTimetable && (
+                <div className="pt-2">
+                  <FoodTimetableSection
+                    items={confirmedOrder.items}
+                    customerName={confirmedOrder.customerName}
+                  />
+                </div>
+              )}
 
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsOrderTrackerOpen(true);
-                  }}
-                  className="flex-1 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold text-xs transition flex items-center justify-center gap-1.5"
+                  onClick={() => setIsOrderTrackerOpen(true)}
+                  className="flex-1 py-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-black font-semibold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Clock className="w-3.5 h-3.5" />
-                  <span>Track Live Status</span>
+                  <span>Track Status</span>
                 </button>
 
                 <button
@@ -2481,16 +2488,16 @@ export default function App() {
                     setConfirmedOrder(null);
                     setIsMyOrdersOpen(true);
                   }}
-                  className="flex-1 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs transition flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-black font-semibold text-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <History className="w-3.5 h-3.5 text-emerald-600" />
+                  <History className="w-3.5 h-3.5" />
                   <span>My Orders</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setConfirmedOrder(null)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold text-xs transition"
+                  className="px-3 py-2 rounded-lg border border-zinc-300 hover:bg-zinc-100 text-black font-semibold text-xs transition cursor-pointer"
                 >
                   Close
                 </button>
@@ -2500,7 +2507,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Mock Browser Notification Toasts */}
+      {/* Floating Notification Toasts */}
       <div className="fixed top-4 right-4 z-50 flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-4 sm:px-0">
         {activeToasts.map((notif) => (
           <NotificationToast
@@ -2521,7 +2528,7 @@ export default function App() {
         <div className="fixed bottom-4 left-4 right-4 z-40 sm:hidden">
           <button
             onClick={() => setActiveTab('shop')}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white p-3.5 rounded-2xl shadow-xl flex items-center justify-between font-bold text-xs transition"
+            className="w-full bg-black hover:bg-zinc-800 text-white p-3.5 rounded-xl flex items-center justify-between font-bold text-xs transition cursor-pointer"
           >
             <div className="flex items-center gap-2">
               <ShoppingBag className="w-4 h-4" />
@@ -2535,29 +2542,29 @@ export default function App() {
         </div>
       )}
 
-      {/* Footer with Store Policy & Contact Info */}
-      <footer className="mt-auto border-t border-slate-200 bg-white py-6 text-xs text-slate-500">
+      {/* Footer */}
+      <footer className="mt-auto border-t border-zinc-200 bg-white py-6 text-xs text-zinc-500">
         <div className="max-w-4xl mx-auto px-4 space-y-4">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div className="flex items-center gap-2 text-slate-900 font-bold">
-              <ShoppingBag className="w-4 h-4 text-blue-600" />
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-zinc-100 pb-4">
+            <div className="flex items-center gap-2 text-black font-bold">
+              <ShoppingBag className="w-4 h-4" />
               <span>QuickCart Moniya</span>
-              <span className="text-slate-400 font-normal">· Ibadan, Oyo State</span>
+              <span className="text-zinc-400 font-normal">· Ibadan, Oyo State</span>
             </div>
-            <div className="flex flex-wrap gap-3 text-[11px] text-slate-500">
-              <button onClick={() => setIsMyOrdersOpen(true)} className="hover:text-emerald-600 font-semibold text-emerald-700">My Orders & Reorder</button>
+            <div className="flex flex-wrap gap-3 text-[11px] text-zinc-600">
+              <button onClick={() => setIsMyOrdersOpen(true)} className="hover:text-black font-semibold text-black cursor-pointer">My Orders</button>
               <span>·</span>
-              <button onClick={() => setIsStoreInfoOpen(true)} className="hover:text-blue-600">Store Hours</button>
+              <button onClick={() => setIsStoreInfoOpen(true)} className="hover:text-black cursor-pointer">Hubs & Accounts</button>
               <span>·</span>
-              <button onClick={() => setIsDeliveryZonesOpen(true)} className="hover:text-blue-600">Delivery Rates</button>
+              <button onClick={() => setIsDeliveryZonesOpen(true)} className="hover:text-black cursor-pointer">Delivery Zones</button>
               <span>·</span>
-              <button onClick={() => setIsUnitGuideOpen(true)} className="hover:text-blue-600">Market Unit Guide</button>
+              <button onClick={() => setIsUnitGuideOpen(true)} className="hover:text-black cursor-pointer">Unit Guide</button>
               <span>·</span>
-              <button onClick={() => setIsOrderTrackerOpen(true)} className="hover:text-blue-600">Order Tracker</button>
+              <button onClick={() => setIsOrderTrackerOpen(true)} className="hover:text-black cursor-pointer">Track Order</button>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-zinc-400">
             <span>© {new Date().getFullYear()} QuickCart Moniya. All prices in Nigerian Naira (₦).</span>
             <span>Moniya Flagship: Opposite Train Station Road, Oyo-Ibadan Expressway</span>
           </div>
@@ -2603,6 +2610,21 @@ export default function App() {
         onClose={() => setIsDeliveryZonesOpen(false)}
         onSelectZone={(zoneId) => setSelectedZoneId(zoneId)}
       />
+
+      {/* Interactive Price Trend Comparison Modal */}
+      <PriceTrendModal
+        item={inspectedTrendItem}
+        onClose={() => setInspectedTrendItem(null)}
+        onAddToCart={(item) => handleAddToCartFromModal(item, 1)}
+      />
+
+      {/* Floating Stock Limit Alert Toast */}
+      {stockAlert && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-black text-white text-xs font-semibold px-4 py-2.5 rounded-lg flex items-center gap-2 border border-zinc-800 animate-in fade-in slide-in-from-bottom-3 duration-200 pointer-events-none">
+          <AlertCircle className="w-4 h-4 text-white shrink-0" />
+          <span>{stockAlert.message}</span>
+        </div>
+      )}
     </div>
   );
 }

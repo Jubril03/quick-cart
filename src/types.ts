@@ -1,10 +1,22 @@
-export type PaymentMethodType = 'pay_on_delivery' | 'bank_transfer' | 'card_pos';
+export type PriceTrendDirection = 'up' | 'down' | 'stable';
+
+export interface PriceTrendInfo {
+  direction: PriceTrendDirection;
+  previousPrice: number;
+  currentPrice: number;
+  difference: number;
+  percentageChange: number;
+  timeframe: string;
+  marketNote?: string;
+}
 
 export interface CatalogItem {
   id: string;
   name: string;
   category: 'Grains & Staples' | 'Noodles & Pasta' | 'Cooking & Spices' | 'Breakfast & Dairy' | 'Drinks & Water' | 'Household';
   price: number;
+  previousMonthPrice?: number;
+  priceTrend?: PriceTrendInfo;
   unit: string;
   aliases: string[];
   imagePlaceholderColor?: string;
@@ -87,6 +99,8 @@ export interface OrderLocation {
   estimatedTime: string;
   detectedViaGps?: boolean;
 }
+
+export type PaymentMethodType = 'pay_on_delivery' | 'bank_transfer' | 'card_pos';
 
 export interface CompletedOrder {
   id: string;
