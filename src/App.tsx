@@ -55,6 +55,7 @@ import { FaqSection } from './components/FaqSection.tsx';
 import { MyOrdersModal } from './components/MyOrdersModal.tsx';
 import { PriceTrendBadge, PriceTrendsFilterBar, PriceTrendModal } from './components/PriceTrends.tsx';
 import { FoodTimetableSection } from './components/FoodTimetableSection.tsx';
+import { BudgetAssistant } from './components/BudgetAssistant.tsx';
 
 const STORAGE_ORDERS_KEY = 'quickcart_orders_v5';
 const STORAGE_CART_KEY = 'quickcart_active_cart_v4';
@@ -819,11 +820,6 @@ export default function App() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-lg sm:text-xl text-black tracking-tight">QuickCart</span>
-                <span className="hidden sm:inline text-zinc-300">·</span>
-                <span className="hidden sm:inline-flex items-center gap-1 text-xs font-medium text-zinc-500">
-                  <MapPin className="w-3 h-3 text-zinc-400" />
-                  Moniya & Ibadan
-                </span>
               </div>
             </div>
           </div>
@@ -1024,7 +1020,9 @@ export default function App() {
                 Get market prices instantly.
               </h1>
               <p className="text-sm sm:text-base text-zinc-600 leading-relaxed max-w-xl">
-                QuickCart connects buyers directly to verified market stalls in Ibadan. Upload a handwritten note or type in English or Pidgin to build your order at real stall prices.
+                QuickCart connects buyers directly to verified market stalls in Ibadan.
+                <br />
+                Upload a handwritten note or type in English or Pidgin to build your order at real stall prices.
               </p>
             </div>
 
@@ -2548,8 +2546,7 @@ export default function App() {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-zinc-100 pb-4">
             <div className="flex items-center gap-2 text-black font-bold">
               <ShoppingBag className="w-4 h-4" />
-              <span>QuickCart Moniya</span>
-              <span className="text-zinc-400 font-normal">· Ibadan, Oyo State</span>
+              <span>QuickCart</span>
             </div>
             <div className="flex flex-wrap gap-3 text-[11px] text-zinc-600">
               <button onClick={() => setIsMyOrdersOpen(true)} className="hover:text-black font-semibold text-black cursor-pointer">My Orders</button>
@@ -2565,7 +2562,7 @@ export default function App() {
           </div>
 
           <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-zinc-400">
-            <span>© {new Date().getFullYear()} QuickCart Moniya. All prices in Nigerian Naira (₦).</span>
+            <span>© {new Date().getFullYear()} QuickCart. All prices in Nigerian Naira (₦).</span>
             <span>Moniya Flagship: Opposite Train Station Road, Oyo-Ibadan Expressway</span>
           </div>
         </div>
@@ -2625,6 +2622,26 @@ export default function App() {
           <span>{stockAlert.message}</span>
         </div>
       )}
+
+      {/* Floating Budget AI Helper Icon */}
+      <BudgetAssistant
+        currentCart={cart}
+        cartItemCount={cartItemCount}
+        cartSubtotal={cartSubtotal}
+        onApplyPlan={(items, replaceCart) => {
+          setCart((prev) => {
+            const next = replaceCart ? {} : { ...prev };
+            for (const [id, qty] of Object.entries(items)) {
+              const catalogItem = CATALOG.find((c) => c.id === id);
+              if (!catalogItem || (catalogItem.stockCount ?? 0) <= 0) continue;
+              const maxStock = catalogItem.stockCount ?? 999;
+              next[id] = Math.min((next[id] || 0) + qty, maxStock);
+            }
+            return next;
+          });
+          setActiveTab('shop');
+        }}
+      />
     </div>
   );
 }

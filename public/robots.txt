@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ais-pre-cqci24c43ymbqvol2zuze2-590735849651.europe-west2.run.app/sitemap.xml
